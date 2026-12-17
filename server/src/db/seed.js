@@ -1,99 +1,84 @@
-/**
- * ============================================================================
- * SKELETON SEED SCRIPT — TODO [Thành viên B]
- * Mục tiêu:
- * 1. Nạp sẵn 1 tài khoản ADMIN và 2 tài khoản CUSTOMER (băm bcryptjs salt >= 10).
- * 2. Nạp 45 sản phẩm tài nguyên số đủ 5 ProductType:
- *    - "License Key" (Unit: "License" / "Key")
- *    - "Source Code" (Unit: "Gói")
- *    - "Plugin & UI Kit" (Unit: "Gói")
- *    - "API Quota" (Unit: "Quota")
- *    - "E-Book Kỹ thuật" (Unit: "Tài liệu")
- * 3. Sinh sẵn pool bản ghi license_keys cho từng sản phẩm và mã hóa bằng
- *    encryptAesGcm() từ ../utils/crypto.util.js (không lưu plaintext key trong DB).
- * 4. Tạo tệp demo mẫu trong server/uploads/assets/ và tính file_sha256 bằng
- *    computeSha256Hex() để hiển thị trên ProductDetailPage.
- * 5. Gọi syncProductsToMeilisearch() nếu Meilisearch đang bật.
- * ============================================================================
- */
-
+const { provisionKeys } = require('../modules/licenses/inventory');
+const path = require('node:path');
+const fs = require('node:fs/promises');
 const bcrypt = require('bcryptjs');
+const { CFB } = require('xlsx');
 const { pool, withTransaction } = require('./pool');
-const { encryptAesGcm, computeSha256Hex } = require('../utils/crypto.util');
+const { computeSha256Hex } = require('../utils/crypto.util');
+const { syncProductsToMeilisearch } = require('../modules/search/search.service');
 
-const STARTER_PRODUCTS = [
-  {
-    productName: 'JetBrains All Products Pack 1 Năm',
-    pathImage: 'https://placehold.co/400x400/0f172a/38bdf8?text=JetBrains+Pack',
-    productType: 'License Key',
-    quantity: 10,
-    unit: 'License',
-    price: 1850000,
-    description: 'Bản quyền trọn bộ IDE JetBrains chính hãng 12 tháng, cấp key mã hóa AES-256-GCM.'
-  },
-  {
-    productName: 'Node.js Enterprise Auth & 2FA Boilerplate',
-    pathImage: 'https://placehold.co/400x400/0f172a/34d399?text=Node+Auth+Kit',
-    productType: 'Source Code',
-    quantity: 15,
-    unit: 'Gói',
-    price: 790000,
-    description: 'Mã nguồn mẫu Express + PostgreSQL tích hợp HttpOnly Cookie, 2FA TOTP & Audit Logs.'
-  },
-  {
-    productName: 'Tailwind Pro SaaS & Security Admin UI Kit',
-    pathImage: 'https://placehold.co/400x400/0f172a/a78bfa?text=Tailwind+UI+Kit',
-    productType: 'Plugin & UI Kit',
-    quantity: 20,
-    unit: 'Gói',
-    price: 450000,
-    description: 'Bộ 120+ component React + Tailwind CSS tối ưu cho giao diện quản trị an toàn.'
-  },
-  {
-    productName: 'Gemini & LLM Proxy API Quota 1M Tokens',
-    pathImage: 'https://placehold.co/400x400/0f172a/fbbf24?text=API+Quota+1M',
-    productType: 'API Quota',
-    quantity: 30,
-    unit: 'Quota',
-    price: 290000,
-    description: 'Gói 1.000.000 token API có rate-limit theo project key phục vụ Chatbot & OCR.'
-  },
-  {
-    productName: 'Cẩm nang Web Security Thực chiến (E-Book)',
-    pathImage: 'https://placehold.co/400x400/0f172a/f87171?text=Web+Sec+Ebook',
-    productType: 'E-Book Kỹ thuật',
-    quantity: 25,
-    unit: 'Tài liệu',
-    price: 180000,
-    description: 'Tài liệu phòng chống SQLi, XSS, CSRF, XXE, IDOR và mật mã ứng dụng Node.js.'
-  }
+const groups = [
+  ['License Key', 'Key', 'Giấy phép phần mềm 12 tháng', [
+    'JetBrains All Products Pack', 'Studio Code Pro', 'Photo Lab', 'Data Viewer', 'PDF Desk',
+    'Vector Studio', 'Notes Plus', 'Backup Manager', 'Video Studio']],
+  ['Source Code', 'Gói', 'Mã nguồn và hướng dẫn cài đặt', [
+    'Node.js Auth & 2FA', 'React Store', 'Express REST API', 'Vue Portfolio', 'Next.js Blog',
+    'Python Dashboard', 'TypeScript CLI', 'Flutter Notes', 'Go Chat']],
+  ['Plugin & UI Kit', 'Gói', 'Bộ thành phần giao diện', [
+    'Tailwind Admin', 'Figma Commerce', 'Calendar Plugin', 'Markdown Editor', 'Data Grid',
+    'Mobile Banking', 'Chart Kit', 'Icon Library', 'React Forms']],
+  ['API Quota', 'Quota', 'Hạn mức 100.000 lượt gọi API', [
+    'Gemini Proxy', 'Speech to Text', 'Dịch thuật', 'Bản đồ', 'Nhận dạng hóa đơn',
+    'Tổng hợp giọng nói', 'Email API', 'Xử lý ảnh', 'Thời tiết']],
+  ['E-Book Kỹ thuật', 'Tài liệu', 'Sách điện tử tiếng Việt', [
+    'Bảo mật Web', 'Học PostgreSQL', 'Nhập môn React', 'Cấu trúc dữ liệu', 'Git cho nhóm',
+    'Docker thực hành', 'JavaScript hiện đại', 'Thiết kế REST API', 'Kiểm thử phần mềm']]
 ];
+const products = groups.flatMap(([type, unit, description, names], group) =>
+  names.map((name, i) => ({
+    name, type, unit, description: description + ' · Phiên bản minh họa dành cho học tập.',
+    price: [1250000, 490000, 210000, 180000, 90000][group] + i * 15000, quantity: 5 + i
+  })));
 
-async function runSeedSkeleton() {
-  console.log('[Seed Skeleton] Bắt đầu kiểm tra kết nối PostgreSQL...');
-  console.log('[Seed Skeleton] Tham khảo helpers sẵn có:', {
-    hasBcrypt: typeof bcrypt.hash === 'function',
-    hasTransaction: typeof withTransaction === 'function',
-    hasAesHelper: typeof encryptAesGcm === 'function',
-    hasSha256Helper: typeof computeSha256Hex === 'function',
-    starterCount: STARTER_PRODUCTS.length
+async function demoAsset(product) {
+  const archive = CFB.utils.cfb_new();
+  CFB.utils.cfb_add(archive, 'README.txt', Buffer.from(product.name + '\n' + product.description));
+  const bytes = CFB.write(archive, { type: 'buffer', fileType: 'zip' });
+  const hash = computeSha256Hex(bytes);
+  const filename = 'demo-' + hash + '.zip';
+  const dir = process.env.LICENSE_ASSET_DIR || path.resolve(__dirname, '../../uploads/assets');
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, filename), bytes, { flag: 'wx' }).catch(error => {
+    if (error.code !== 'EEXIST') throw error;
   });
+  return { hash, filename };
+}
 
-  // TODO [Thành viên B]:
-  // 1. Mở rộng STARTER_PRODUCTS lên 45–50 tài nguyên số thực tế.
-  // 2. Chạy withTransaction() để insert users (Admin/Customer), products, và license_keys mã hóa AES-256-GCM.
-  // 3. Đồng bộ dữ liệu products sang Meilisearch.
-  console.log('TODO [Thành viên B]: Hãy hoàn thiện script nạp 45 sản phẩm số & license_keys trong server/src/db/seed.js');
+async function seed(password = process.env.SEED_PASSWORD) {
+  if (process.env.NODE_ENV === 'production') throw new Error('Chỉ nạp dữ liệu mẫu trong môi trường phát triển.');
+  if (!password || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{12,72}$/.test(password)) {
+    throw new Error('Đặt SEED_PASSWORD dài 12–72 ký tự, có chữ hoa, chữ thường và số.');
+  }
+  const inserted = await withTransaction(async client => {
+    await client.query('SELECT pg_advisory_xact_lock(4590145)');
+    for (const name of ['admin', 'customer1', 'customer2']) {
+      await client.query(`INSERT INTO users (full_name,email,password_hash,role)
+        VALUES ($1,$2,$3,$4) ON CONFLICT (email) DO NOTHING`,
+      [name, name + '@seculicense.vn', await bcrypt.hash(password, 10), name === 'admin' ? 'ADMIN' : 'CUSTOMER']);
+    }
+    let count = 0;
+    for (const p of products) {
+      const { hash, filename } = await demoAsset(p);
+      const result = await client.query(`INSERT INTO products
+        (product_name,product_type,unit,description,price,quantity,file_sha256,asset_filename)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8::varchar WHERE NOT EXISTS
+        (SELECT 1 FROM products WHERE asset_filename = $8::varchar) RETURNING product_id`,
+      [p.name, p.type, p.unit, p.description, p.price, p.quantity, hash, filename]);
+      if (!result.rowCount) continue;
+      const id = result.rows[0].product_id;
+      count++;
+      await provisionKeys(client, id, p.quantity);
+    }
+    return count;
+  });
+  await syncProductsToMeilisearch().catch(() => console.warn('Chưa đồng bộ được Meilisearch. Có thể đồng bộ lại từ trang quản trị.'));
+  return inserted;
 }
 
 if (require.main === module) {
-  runSeedSkeleton()
-    .then(() => pool.end())
-    .catch(async (err) => {
-      console.error('[Seed] Lỗi:', err.message);
-      await pool.end();
-      process.exit(1);
-    });
+  seed().then(count => console.log('Số sản phẩm mới:', count))
+    .catch(error => { console.error(error.message); process.exitCode = 1; })
+    .finally(() => pool.end());
 }
 
-module.exports = { runSeedSkeleton, STARTER_PRODUCTS };
+module.exports = { seed };

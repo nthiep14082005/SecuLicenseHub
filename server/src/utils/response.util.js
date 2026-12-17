@@ -23,20 +23,4 @@ function sendError(res, { statusCode = 400, message = 'Đã xảy ra lỗi', err
   });
 }
 
-/**
- * Phản hồi chuẩn HTTP 501 cho các route skeleton chưa triển khai.
- */
-function sendNotImplemented(res, { owner, endpoint, todo }) {
-  return res.status(501).json({
-    success: false,
-    message: `TODO [${owner}]: Chức năng chưa triển khai`,
-    endpoint,
-    todo
-  });
-}
-
-module.exports = {
-  sendSuccess,
-  sendError,
-  sendNotImplemented
-};
+module.exports = { sendSuccess, sendError };

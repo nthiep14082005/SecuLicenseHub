@@ -4,16 +4,19 @@ const { sendError } = require('../utils/response.util');
 const { writeAuditLog } = require('../utils/audit.util');
 
 /**
- * Trích xuất JWT ưu tiên từ HttpOnly Cookie; fallback sang Authorization: Bearer cho Swagger UI.
+ * Trích xuất JWT ưu tiên từ header Authorization: Bearer (cô lập phiên theo từng tab),
+ * chỉ fallback sang HttpOnly Cookie khi request không gửi Bearer token.
  */
 function extractToken(req) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearerToken = authHeader.slice(7).trim();
+    if (bearerToken) return bearerToken;
+  }
+
   const cookieToken = req.cookies?.[env.auth.cookieName];
   if (cookieToken) return cookieToken;
 
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
-  }
   return null;
 }
 
@@ -31,6 +34,8 @@ function requireAuth(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, env.auth.jwtSecret);
+    if (decoded.purpose || !Number.isInteger(decoded.userId) || decoded.userId < 1 ||
+        !['ADMIN', 'CUSTOMER'].includes(decoded.role)) throw new Error('Invalid session');
     req.user = {
       userId: decoded.userId,
       email: decoded.email,
@@ -55,6 +60,8 @@ function optionalAuth(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, env.auth.jwtSecret);
+    if (decoded.purpose || !Number.isInteger(decoded.userId) || decoded.userId < 1 ||
+        !['ADMIN', 'CUSTOMER'].includes(decoded.role)) throw new Error('Invalid session');
     req.user = {
       userId: decoded.userId,
       email: decoded.email,
@@ -97,9 +104,12 @@ function requireRole(...allowedRoles) {
   };
 }
 
+const requireAdmin = requireRole('ADMIN');
+
 module.exports = {
   extractToken,
   requireAuth,
   optionalAuth,
-  requireRole
+  requireRole,
+  requireAdmin
 };

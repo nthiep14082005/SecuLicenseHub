@@ -9,11 +9,11 @@ export default function SmartSearchBarStub({ value, onChange }) {
     <div className="relative flex-1">
       <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
       <input
-        type="text"
+        type="search" maxLength={200} aria-label="Tìm sản phẩm"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Tìm bản quyền không dấu / sai chính tả (Meilisearch)..."
-        className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-sky-500"
+        placeholder="Tìm sản phẩm, loại tài nguyên…"
+        className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-50 border border-emerald-200 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
       />
     </div>
   );

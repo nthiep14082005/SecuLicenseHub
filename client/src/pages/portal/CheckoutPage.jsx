@@ -174,7 +174,7 @@ export default function CheckoutPage() {
         {apiNotice && (
           <div role="status" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">{apiNotice}</div>
         )}
-        <Link to="/login" className="block text-xs text-sky-700 underline">Đăng nhập để đặt hàng và xem lịch sử</Link>
+        <Link to="/vault" className="block text-sm text-emerald-700 underline">Mở kho license sau khi thanh toán được xác nhận</Link>
       </form>
 
       {order && (
@@ -184,7 +184,10 @@ export default function CheckoutPage() {
           <ul className="text-sm space-y-1">
             {order.items.map((item) => <li key={item.ProductID}>{item.ProductName} × {item.Quantity} — {Number(item.unitPrice).toLocaleString('vi-VN')} đ / sản phẩm</li>)}
           </ul>
-          {order.status === 'PENDING' && (
+          {order.status === 'PENDING' && order.payment.accountName === 'DEMO' && (
+            <p className="font-semibold text-amber-800">Đơn thử nghiệm. Vui lòng không chuyển tiền. Quản trị viên có thể duyệt đơn ngay.</p>
+          )}
+          {order.status === 'PENDING' && order.payment.accountName !== 'DEMO' && (
             <div className="flex flex-wrap gap-6 items-center">
               {order.paymentMethod === 'VIETQR' && !qrFailed && (
                 <img src={order.vietqrUrl} alt={`Mã VietQR thanh toán đơn ${order.orderId}`} onError={() => setQrFailed(true)} referrerPolicy="no-referrer" className="w-64 max-w-full" />

@@ -3,7 +3,7 @@
   "info": {
     "title": "SecuLicense Hub API — Dual-Course Platform (Node.js + PostgreSQL)",
     "version": "2.0.0",
-    "description": "Tài liệu & Giao diện kiểm thử REST API (Swagger UI) cho hệ thống **SecuLicense Hub**.\n\nDùng chung 01 mã nguồn cho 2 môn học:\n- **Ngôn ngữ kịch bản:** Quản lý Product (10 trường chuẩn, 11 chức năng), Import/Export 3 định dạng, Meilisearch, Voice Search, AI Chatbot & AI OCR.\n- **Phát triển phần mềm web an toàn:** Auth `HttpOnly` Cookie + 2FA TOTP + Lockout, `AES-256-GCM` License Vault, `HMAC-SHA256` Order Integrity, `Signed URL` 300s, Chống SQLi/XSS/CSRF/XXE/Formula Injection/IDOR & AI Security Log Analyzer.\n\n**Lưu ý kiểm thử:** Ở giai đoạn khung xương (skeleton), các route nghiệp vụ trả về HTTP `501 Not Implemented` kèm ghi chú `TODO` rõ ràng cho **Thành viên A** hoặc **Thành viên B**. Riêng `GET /api/health`, `GET /docs` và `GET /docs.json` chạy thật ngay."
+    "description": "Tài liệu & Giao diện kiểm thử REST API (Swagger UI) cho hệ thống **SecuLicense Hub**.\n\nDùng chung 01 mã nguồn cho 2 môn học:\n- **Ngôn ngữ kịch bản:** Quản lý Product (10 trường chuẩn, 11 chức năng), Import/Export 3 định dạng, Meilisearch, Voice Search, AI Chatbot & AI OCR.\n- **Phát triển phần mềm web an toàn:** Auth `HttpOnly` Cookie + 2FA TOTP + Lockout, `AES-256-GCM` License Vault, `HMAC-SHA256` Order Integrity, `Signed URL` 300s, Chống SQLi/XSS/CSRF/XXE/Formula Injection/IDOR & AI Security Log Analyzer."
   },
   "servers": [
     {
@@ -203,7 +203,7 @@
         "type": "object",
         "properties": {
           "limit": { "type": "integer", "minimum": 10, "maximum": 200, "default": 50, "example": 50 },
-          "severityFilter": { "type": "string", "enum": ["ALL", "WARN", "HIGH", "CRITICAL"], "default": "ALL" }
+          "severityFilter": { "type": "string", "enum": ["ALL", "INFO", "WARN", "HIGH", "CRITICAL"], "default": "ALL" }
         }
       }
     }
@@ -229,8 +229,7 @@
         },
         "responses": {
           "201": { "description": "Đăng ký thành công" },
-          "409": { "description": "Email đã tồn tại" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "409": { "description": "Email đã tồn tại" }
         }
       }
     },
@@ -245,8 +244,7 @@
         "responses": {
           "200": { "description": "Đăng nhập thành công, set HttpOnly Cookie" },
           "401": { "description": "Sai thông tin hoặc thiếu mã 2FA" },
-          "423": { "description": "Tài khoản bị tạm khóa 15 phút do brute-force" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "423": { "description": "Tài khoản bị tạm khóa 15 phút do brute-force" }
         }
       }
     },
@@ -256,8 +254,7 @@
         "summary": "[A] Đăng xuất và xóa HttpOnly Cookie",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Đã đăng xuất" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Đã đăng xuất" }
         }
       }
     },
@@ -267,8 +264,7 @@
         "summary": "[A] Lấy thông tin user đang đăng nhập từ Cookie/JWT",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Hồ sơ người dùng hiện tại" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Hồ sơ người dùng hiện tại" }
         }
       }
     },
@@ -278,8 +274,7 @@
         "summary": "[A] Khởi tạo bí mật TOTP & mã QR Google Authenticator (Admin)",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Trả về qrDataUrl và secret tạm" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Trả về qrDataUrl và secret tạm" }
         }
       }
     },
@@ -293,8 +288,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TotpVerifyInput" } } }
         },
         "responses": {
-          "200": { "description": "Kích hoạt 2FA thành công" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Kích hoạt 2FA thành công" }
         }
       }
     },
@@ -309,8 +303,7 @@
           { "name": "keyword", "in": "query", "schema": { "type": "string" } }
         ],
         "responses": {
-          "200": { "description": "Danh sách Product chuẩn 10 trường + pagination" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Danh sách Product chuẩn 10 trường + pagination" }
         }
       },
       "post": {
@@ -322,8 +315,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductInput" } } }
         },
         "responses": {
-          "201": { "description": "Tạo Product thành công" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "201": { "description": "Tạo Product thành công" }
         }
       }
     },
@@ -333,8 +325,7 @@
         "summary": "[A - CN #4] Xem chi tiết 1 Product (kèm SHA-256 checksum)",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
-          "200": { "description": "Chi tiết Product" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Chi tiết Product" }
         }
       },
       "put": {
@@ -347,8 +338,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductInput" } } }
         },
         "responses": {
-          "200": { "description": "Cập nhật thành công" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Cập nhật thành công" }
         }
       },
       "delete": {
@@ -357,8 +347,7 @@
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
-          "200": { "description": "Đã xóa Product" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Đã xóa Product" }
         }
       }
     },
@@ -372,8 +361,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BulkIdsRequest" } } }
         },
         "responses": {
-          "200": { "description": "Đã xóa hàng loạt" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Đã xóa hàng loạt" }
         }
       }
     },
@@ -384,8 +372,7 @@
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
-          "201": { "description": "Đã sao chép bản ghi" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "201": { "description": "Đã sao chép bản ghi" }
         }
       }
     },
@@ -399,8 +386,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BulkIdsRequest" } } }
         },
         "responses": {
-          "201": { "description": "Đã sao chép hàng loạt" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "201": { "description": "Đã sao chép hàng loạt" }
         }
       }
     },
@@ -424,8 +410,7 @@
           }
         },
         "responses": {
-          "200": { "description": "Import thành công vào PostgreSQL" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Import thành công vào PostgreSQL" }
         }
       }
     },
@@ -443,8 +428,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Tải file Export đủ 10 cột chuẩn" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Tải file Export đủ 10 cột chuẩn" }
         }
       }
     },
@@ -468,8 +452,7 @@
           }
         },
         "responses": {
-          "201": { "description": "Trả về PathImage /uploads/products/<uuid>.<ext>" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "201": { "description": "Trả về PathImage /uploads/products/<uuid>.<ext>" }
         }
       }
     },
@@ -483,8 +466,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderCreateInput" } } }
         },
         "responses": {
-          "201": { "description": "Đặt hàng thành công, trả về integrity_hmac & URL VietQR" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "201": { "description": "Đặt hàng thành công, trả về integrity_hmac & URL VietQR" }
         }
       },
       "get": {
@@ -492,8 +474,7 @@
         "summary": "[A] Danh sách toàn bộ hóa đơn (Admin)",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Danh sách hóa đơn" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Danh sách hóa đơn" }
         }
       }
     },
@@ -503,8 +484,7 @@
         "summary": "[B] Lịch sử đơn hàng cá nhân của khách đang đăng nhập",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Danh sách đơn hàng của user" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Danh sách đơn hàng của user" }
         }
       }
     },
@@ -529,8 +509,7 @@
           }
         },
         "responses": {
-          "200": { "description": "Cập nhật trạng thái thành công" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Cập nhật trạng thái thành công" }
         }
       }
     },
@@ -541,8 +520,7 @@
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
-          "200": { "description": "Trả về valid: true/false" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Trả về valid: true/false" }
         }
       }
     },
@@ -552,8 +530,7 @@
         "summary": "[B] Kho License & Tài nguyên số thuộc sở hữu user (chống IDOR)",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Danh sách license đã che (masked)" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Danh sách license đã che (masked)" }
         }
       }
     },
@@ -565,8 +542,7 @@
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
           "200": { "description": "Trả về plaintext license key" },
-          "403": { "description": "Từ chối IDOR — không phải chủ sở hữu" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "403": { "description": "Từ chối IDOR — không phải chủ sở hữu" }
         }
       }
     },
@@ -577,8 +553,7 @@
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
-          "200": { "description": "Trả về downloadUrl kèm expiresInSeconds: 300" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Trả về downloadUrl kèm expiresInSeconds: 300" }
         }
       }
     },
@@ -591,8 +566,7 @@
         ],
         "responses": {
           "200": { "description": "Stream tệp tài nguyên đính kèm SHA-256" },
-          "403": { "description": "Token hết hạn hoặc chữ ký không hợp lệ" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "403": { "description": "Token hết hạn hoặc chữ ký không hợp lệ" }
         }
       }
     },
@@ -605,8 +579,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ContactInput" } } }
         },
         "responses": {
-          "201": { "description": "Đã ghi nhận phản hồi" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "201": { "description": "Đã ghi nhận phản hồi" }
         }
       },
       "get": {
@@ -614,8 +587,7 @@
         "summary": "[A] Xem danh sách liên hệ khách hàng (Admin)",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Danh sách liên hệ" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Danh sách liên hệ" }
         }
       }
     },
@@ -626,8 +598,7 @@
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
-          "200": { "description": "Đã chuyển trạng thái RESOLVED" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Đã chuyển trạng thái RESOLVED" }
         }
       }
     },
@@ -636,13 +607,12 @@
         "tags": ["Search (Meilisearch)"],
         "summary": "[B] Tìm kiếm tức thời không dấu, chịu lỗi chính tả qua Meilisearch",
         "parameters": [
-          { "name": "q", "in": "query", "required": true, "schema": { "type": "string", "example": "ban quyen jetbrain" } },
+          { "name": "q", "in": "query", "required": false, "schema": { "type": "string", "example": "ban quyen jetbrain" } },
           { "name": "type", "in": "query", "schema": { "type": "string" } },
           { "name": "maxPrice", "in": "query", "schema": { "type": "number" } }
         ],
         "responses": {
-          "200": { "description": "Kết quả tìm kiếm từ Meilisearch" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Danh mục phân trang từ PostgreSQL, hỗ trợ Meilisearch" }
         }
       }
     },
@@ -652,8 +622,7 @@
         "summary": "[B] Đồng bộ thủ công toàn bộ bảng products sang Meilisearch (Admin)",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Đồng bộ thành công" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Đồng bộ thành công" }
         }
       }
     },
@@ -666,8 +635,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatRequest" } } }
         },
         "responses": {
-          "200": { "description": "Câu trả lời AI kèm recommendedProductIds" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Câu trả lời AI kèm recommendedProductIds" }
         }
       }
     },
@@ -692,7 +660,7 @@
         },
         "responses": {
           "200": { "description": "JSON 6 trường bóc tách tự động" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "503": { "description": "OCR chưa khả dụng" }
         }
       }
     },
@@ -706,8 +674,7 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogAnalyzeRequest" } } }
         },
         "responses": {
-          "200": { "description": "Báo cáo rủi ro AI: riskLevel, threats, recommendedActions" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên B)" }
+          "200": { "description": "Báo cáo rủi ro AI: riskLevel, threats, recommendedActions" }
         }
       }
     },
@@ -722,8 +689,7 @@
           { "name": "severity", "in": "query", "schema": { "type": "string", "enum": ["INFO", "WARN", "HIGH", "CRITICAL"] } }
         ],
         "responses": {
-          "200": { "description": "Danh sách nhật ký kiểm toán" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Danh sách nhật ký kiểm toán" }
         }
       }
     },
@@ -733,8 +699,7 @@
         "summary": "[A] Thống kê số lượng cảnh báo theo severity & top hành động đáng ngờ (Admin)",
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Thống kê bảo mật tổng quan" },
-          "501": { "description": "Skeleton placeholder (TODO Thành viên A)" }
+          "200": { "description": "Thống kê bảo mật tổng quan" }
         }
       }
     }

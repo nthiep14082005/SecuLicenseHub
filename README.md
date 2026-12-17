@@ -4,6 +4,27 @@
 
 ---
 
+## Chạy thử bản tích hợp trên máy
+
+Cần Node.js 20+ và Docker Desktop đang chạy. Từ thư mục SecuLicenseHub, chạy lần lượt
+
+```sh
+npm ci
+npm --prefix server ci
+npm --prefix client ci
+npm run demo
+```
+
+Mở [cổng khách hàng](http://localhost:5173) hoặc [Swagger](http://localhost:5000/docs). Lệnh demo tạo tệp `.env.demo` riêng ở lần đầu. Dùng giá trị `SEED_PASSWORD` trong tệp này để đăng nhập bằng `admin@seculicense.vn`, `customer1@seculicense.vn` hoặc `customer2@seculicense.vn`. Không đổi mật khẩu trong tệp sau khi nạp vì seed giữ nguyên tài khoản đã có.
+
+Dùng hai phiên trình duyệt để đặt đơn và duyệt thử. Sau khi đặt, tài khoản quản trị mở menu tài khoản → Vào trang Quản trị → Hóa đơn & HMAC → Duyệt. Khách mở Kho bản quyền → Làm mới để xem mã và tải ZIP. Mã SECU, tài nguyên và tài khoản ngân hàng trong bản demo đều dùng để minh họa. Không chuyển tiền.
+
+Bản demo dùng PostgreSQL trên cổng 55432 và Meilisearch trên cổng 57700, tách khỏi DATABASE_URL trong .env. Dừng máy chủ bằng Ctrl+C và dừng container bằng `docker compose --env-file .env.demo -f compose.demo.yml stop`. Dữ liệu được giữ lại cho lần chạy sau.
+
+Có thể đặt `GEMINI_API_KEY` trong `.env.demo` rồi khởi động lại để thử Gemini. Khi thiếu khóa hoặc dịch vụ lỗi, chatbot tìm theo từ khóa, báo cáo tổng hợp mức cảnh báo tại chỗ và OCR yêu cầu nhập thủ công. Tìm giọng nói cần trình duyệt hỗ trợ Web Speech API và quyền micro.
+
+Chạy `npm test` để kiểm thử bằng PostgreSQL tạm. Trong PowerShell, đặt `$env:TEST_MEILI='1'` trước khi chạy để kiểm tra thêm Meilisearch thật. Dữ liệu kiểm thử nằm trong container tạm và tệp ZIP được tạo trong thư mục tạm.
+
 ## 1. Thông tin Khóa cứng (1 Mã nguồn — 2 Môn học)
 
 | Hạng mục | Cấu hình chuẩn của dự án |
@@ -50,9 +71,7 @@ Hãy mở đúng tài liệu theo vai trò của bạn ngay khi clone repo:
   - [server/src/middlewares/security.middleware.js](server/src/middlewares/security.middleware.js): `apiLimiter`, `authLimiter`, `sanitizeInput` (`xss`), `csrfOriginGuard`, kết hợp `helmet` (CSP tách riêng `/api` và `/docs`), `cors` (`credentials: true`) và `cookie-parser` trong [server/src/index.js](server/src/index.js).
   - [server/src/middlewares/upload.middleware.js](server/src/middlewares/upload.middleware.js): `validateImageMagicBytes` (PNG/JPG/WEBP), `generateSafeFilename` (UUID), `assertNoPathTraversal`.
   - [client/src/api/axiosClient.js](client/src/api/axiosClient.js): cấu hình `withCredentials: true` sẵn sàng cho `HttpOnly Cookie`.
-- **Khung Ứng dụng chờ A & B hoàn thiện nghiệp vụ:**
-  - **Backend (`server/src/modules/`):** 9 nhóm router đã mount hoàn chỉnh tại `server/src/index.js`, hiện trả về HTTP `501 Not Implemented` kèm chỉ dẫn `TODO [Thành viên A / Thành viên B]`.
-  - **Frontend (`client/`):** Bộ khung React + Vite + Tailwind CSS đã build sạch `0 errors` với đầy đủ Layout (`PortalLayout`, `AdminLayout`), Context (`AuthContext`, `CartContext`), 10 trang giao diện điều hướng và các component stub.
+- **Ứng dụng tích hợp** có 9 nhóm API, giao diện khách hàng và trang quản trị gồm sản phẩm, hóa đơn, liên hệ, nhật ký bảo mật.
 
 ### 3.2. Tổng hợp ĐẦY ĐỦ chức năng & bảo mật mục tiêu của toàn dự án (Cả 2 Môn)
 
@@ -186,7 +205,7 @@ npm --prefix client run dev
 ```
 
 ### Bước 5: Smoke Test & Kiểm tra Build
-1. Mở **Swagger UI** tại `http://localhost:5000/docs`, bấm vào `GET /api/health` → **Try it out** → **Execute**: kỳ vọng HTTP `200 OK` và JSON `"database": "connected"`. *(Các route nghiệp vụ ở trạng thái skeleton sẽ trả `501 Not Implemented` kèm hướng dẫn `TODO A/B`.)*
+1. Mở **Swagger UI** tại `http://localhost:5000/docs`, bấm vào `GET /api/health` → **Try it out** → **Execute**: kỳ vọng HTTP `200 OK` và JSON `"database": "connected"`.
 2. Mở Frontend tại `http://localhost:5173` (Portal Khách hàng) và `http://localhost:5173/admin/products` (Khu vực Quản trị).
 3. Chạy build kiểm tra sản phẩm Frontend không lỗi:
    ```bash

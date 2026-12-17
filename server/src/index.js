@@ -107,7 +107,7 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// 7. Mount đủ 9 module router nghiệp vụ (Skeleton trả về 501 TODO A/B)
+// 7. Mount đủ 9 module router nghiệp vụ
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);

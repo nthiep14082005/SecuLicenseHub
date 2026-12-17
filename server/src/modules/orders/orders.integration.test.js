@@ -4,11 +4,13 @@ const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { readFileSync, mkdtempSync, readdirSync, unlinkSync, rmdirSync } = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const containerName = `seculicense-orders-test-${randomUUID()}`;
+let searchStarted = false;
+let assetDir;
 let pool;
 let server;
 let baseUrl;
@@ -32,6 +34,19 @@ before(async () => {
   assert.match(binding, /^127\.0\.0\.1:\d+$/);
   process.env.DATABASE_URL = `postgresql://postgres:${password}@${binding}/seculicense_orders_test`;
   process.env.NODE_ENV = 'test';
+  process.env.GEMINI_API_KEY = '';
+  assetDir = mkdtempSync(path.join(require('node:os').tmpdir(), 'hub-test-'));
+  process.env.LICENSE_ASSET_DIR = assetDir;
+  process.env.MEILI_HOST = 'http://127.0.0.1:1';
+  if (process.env.TEST_MEILI === '1') {
+    process.env.MEILI_MASTER_KEY = randomBytes(32).toString('hex');
+    docker(['run', '--detach', '--rm', '--name', containerName + '-search',
+      '--publish', '127.0.0.1::7700', '--env', 'MEILI_NO_ANALYTICS=true',
+      '--env', 'MEILI_MASTER_KEY=' + process.env.MEILI_MASTER_KEY, 'getmeili/meilisearch:v1.11']);
+    searchStarted = true;
+    process.env.MEILI_HOST = 'http://' + docker(['port', containerName + '-search', '7700/tcp']);
+  }
+  process.env.TWOFA_PREFS_PATH = path.join(assetDir, 'prefs.json');
   process.env.PGSSLMODE = 'disable';
   process.env.JWT_SECRET = randomBytes(32).toString('hex');
   process.env.HMAC_ORDER_SECRET = randomBytes(32).toString('hex');
@@ -61,6 +76,11 @@ after(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (pool) await pool.end();
   } finally {
+    if (assetDir) {
+      for (const name of readdirSync(assetDir)) unlinkSync(path.join(assetDir, name));
+      rmdirSync(assetDir);
+    }
+    if (searchStarted) docker(['rm', '--force', containerName + '-search']);
     if (containerStarted) docker(['rm', '--force', containerName]);
   }
 });
@@ -245,4 +265,110 @@ test('foreign origins are blocked and stored notes are sanitized without SQL exe
   const stored = (await pool.query('SELECT note FROM orders')).rows[0].note;
   assert.ok(!stored.includes('<script>'));
   assert.ok(stored.includes('DROP TABLE orders'));
+});
+
+async function api(route, token, payload, method = payload ? 'POST' : 'GET', status = 200) {
+  const response = await fetch(new URL('/api/' + route, baseUrl), {
+    method, headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+    body: JSON.stringify(payload)
+  });
+  const result = await response.json();
+  assert.equal(response.status, status, route + ' ' + result.message);
+  return result.data;
+}
+
+test('seed, catalog, checkout, admin confirmation, key and signed file download', async () => {
+  const { seed } = require('../../db/seed');
+  const password = 'Ab1' + randomBytes(14).toString('hex');
+  assert.equal(await seed(password), 45);
+  assert.equal(await seed(password), 0);
+  const login = async name => (await api('auth/login', null, { email: name + '@seculicense.vn', password })).accessToken;
+  const customer = await login('customer1');
+  const other = await login('customer2');
+  const admin = await login('admin');
+  const results = await api('search?q=bao%20mat&type=E-Book%20K%E1%BB%B9%20thu%E1%BA%ADt&maxPrice=100000', customer);
+  assert.equal(results.length, 1);
+  if (searchStarted) {
+    const search = require('../search/search.service');
+    const found = await search.searchProducts({ q: 'jetbrans' });
+    assert.equal(found.source, 'meilisearch');
+    assert.match(found.data[0].ProductName, /JetBrains/);
+  }
+  const item = await api('products/' + results[0].ProductID, customer);
+  const order = await api('orders', customer, body([{ ProductID: item.ProductID, Quantity: 1 }]), 'POST', 201);
+  const [license] = await api('licenses/my', customer);
+  assert.equal(license.licenseKey, undefined);
+  const target = 'licenses/' + license.licenseId;
+  await api(target + '/reveal', customer, {}, 'POST', 403);
+  const statusPath = 'orders/' + order.orderId + '/status';
+  await api(statusPath, customer, { status: 'CONFIRMED' }, 'PATCH', 403);
+  await api(statusPath, admin, { status: 'CONFIRMED' }, 'PATCH');
+  await api(statusPath, admin, { status: 'CANCELLED' }, 'PATCH', 409);
+  await api(target + '/reveal', other, {}, 'POST', 403);
+  await api(target + '/download-link', other, {}, 'POST', 403);
+  assert.match((await api(target + '/reveal', customer, {})).licenseKey, /^SECU-/);
+  const { downloadUrl, expiresInSeconds } = await api(target + '/download-link', customer, {});
+  assert.equal(expiresInSeconds, 300);
+  const url = new URL(downloadUrl, baseUrl);
+  const file = await fetch(url);
+  assert.equal(file.status, 200);
+  assert.equal(cryptoHelpers.computeSha256Hex(Buffer.from(await file.arrayBuffer())), item.FileSha256);
+  assert.equal((await fetch(url.href + '.extra')).status, 403);
+  const expired = cryptoHelpers.createSignedDownloadToken({ ttlSeconds: -1 });
+  await api('licenses/download?token=' + expired, null, undefined, 'GET', 403);
+  const chat = await api('ai/chat', customer, { message: 'JetBrains' });
+  assert.equal(chat.products[0].ProductName, 'JetBrains All Products Pack');
+  await api('ai/analyze-logs', other, {}, 'POST', 403);
+  assert.equal((await api('ai/analyze-logs', admin, {})).riskLevel, 'CRITICAL');
+  const data = { email: 'test@example.test', fullName: 'Test', subject: 'Help', message: '<script>demo</script>' };
+  const contact = await api('contacts', customer, data, 'POST', 201);
+  await api('contacts', customer, undefined, 'GET', 403);
+  assert.ok(!(await api('contacts', admin))[0].message.includes('<script>'));
+  assert.equal((await api('contacts/' + contact.contactId + '/resolve', admin, {}, 'PATCH')).status, 'RESOLVED');
+});
+
+test('failed sign-ins lock the account without deleting it and challenge tokens cannot access orders', async () => {
+  const email = 'lock@example.test';
+  const password = 'Ab1' + randomBytes(10).toString('hex');
+  await api('auth/register', null, { email, fullName: 'Test Customer', password }, 'POST', 201);
+  for (let i = 1; i <= 5; i++) {
+    await api('auth/login', null, { email, password: 'incorrect' }, 'POST', i === 5 ? 423 : 401);
+  }
+  await api('auth/login', null, { email, password }, 'POST', 423);
+  const challenge = jwt.sign({ userId: 1, purpose: '2fa_challenge' }, process.env.JWT_SECRET);
+  await api('orders/my', challenge, undefined, 'GET', 401);
+});
+
+test('admin stock changes provision unique keys, cancellation releases a reservation only once', async () => {
+  const admin = jwt.sign({ userId: 3, role: 'ADMIN' }, process.env.JWT_SECRET);
+  const product = { ProductName: 'Starter', ProductType: 'License Key', Quantity: 1, Price: 50000, Unit: 'Key' };
+  const created = await api('products', admin, product, 'POST', 201);
+  await api('products/' + created.ProductID, admin, { ...product, Quantity: 2 }, 'PUT');
+  const { rows } = await pool.query('SELECT encrypted_key FROM license_keys WHERE product_id=$1', [created.ProductID]);
+  assert.equal(new Set(rows.map(row => row.encrypted_key)).size, 2);
+  const order = await place(body([{ ProductID: created.ProductID, Quantity: 2 }]));
+  assert.equal(order.status, 201);
+  const route = 'orders/' + order.body.data.orderId + '/status';
+  await api(route, admin, { status: 'CANCELLED' }, 'PATCH');
+  await api(route, admin, { status: 'CANCELLED' }, 'PATCH', 409);
+  assert.equal((await api('products/' + created.ProductID)).Quantity, 2);
+  assert.equal((await place(body([{ ProductID: created.ProductID, Quantity: 2 }]))).status, 201);
+});
+
+test('TOTP challenge requires the second factor before returning a session', async () => {
+  const auth = require('../auth/auth.service');
+  const { authenticator } = require('otplib');
+  const password = randomBytes(16).toString('hex');
+  const hash = await require('bcryptjs').hash(password, 10);
+  await pool.query('UPDATE users SET password_hash=$1 WHERE user_id=3', [hash]);
+  const { secret } = await auth.setup2fa({ userId: 3 });
+  await auth.verify2fa({ userId: 3, token: authenticator.generate(secret) });
+  const challenge = await auth.login({ email: 'admin@example.test', password });
+  assert.equal(challenge.requires2fa, true);
+  assert.equal(challenge.token, undefined);
+  await api('orders', challenge.challengeToken, undefined, 'GET', 401);
+  const verified = await auth.verifyLogin2fa({
+    challengeToken: challenge.challengeToken, method: 'totp', code: authenticator.generate(secret)
+  });
+  assert.deepEqual(await api('orders', verified.token), []);
 });

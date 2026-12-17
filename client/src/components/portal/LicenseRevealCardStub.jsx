@@ -1,53 +1,46 @@
-import React, { useState } from 'react';
-import { Download, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import axiosClient from '../../api/axiosClient';
 
-/**
- * [Thành viên B] Thẻ hiển thị License Key đã mã hóa AES-256-GCM + nút tải qua Signed URL 300s.
- */
-export default function LicenseRevealCardStub({ license }) {
-  const [revealed, setRevealed] = useState(false);
+export default function LicenseRevealCard({ license }) {
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const active = ['CONFIRMED', 'COMPLETED'].includes(license.status);
+  useEffect(() => {
+    if (!key) return;
+    const timer = setTimeout(() => setKey(''), 30000);
+    return () => clearTimeout(timer);
+  }, [key]);
 
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <KeyRound className="w-5 h-5 text-sky-600" />
-          <div>
-            <div className="font-semibold text-slate-900 text-sm">{license.productName}</div>
-            <div className="text-xs text-slate-500">
-              Đơn #{license.orderId} · Trạng thái: {license.status}
-            </div>
-          </div>
-        </div>
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium">
-          <ShieldCheck className="w-3.5 h-3.5" /> AES-256-GCM Protected
-        </span>
-      </div>
+  async function request(action) {
+    setError('');
+    if (action === 'reveal' && key) return setKey('');
+    setBusy(true);
+    try {
+      const { data } = await axiosClient.post(`/licenses/${license.licenseId}/${action}`);
+      if (action === 'reveal') setKey(data.data.licenseKey);
+      else {
+        const api = new URL(axiosClient.defaults.baseURL, window.location.origin);
+        const url = new URL(data.data.downloadUrl, api);
+        if (url.origin !== api.origin) throw new Error();
+        window.location.assign(url.href);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Yêu cầu thất bại. Vui lòng thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
-      <div className="p-3 rounded-lg bg-slate-950 text-emerald-400 font-mono text-xs flex items-center justify-between">
-        <span>{revealed ? license.demoPlaintext : 'XXXX-XXXX-XXXX-•••• (Đã mã hóa)'}</span>
-        <button
-          type="button"
-          onClick={() => setRevealed((prev) => !prev)}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white font-sans"
-        >
-          {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-          <span>{revealed ? 'Ẩn' : 'Giải mã (Stub)'}</span>
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="text-slate-500">
-          TODO [B]: Gọi <code>POST /api/licenses/:id/reveal</code> &amp; <code>download-link</code> (TTL 300s)
-        </span>
-        <button
-          type="button"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 font-semibold"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Tải gói qua Signed URL (5 phút)</span>
-        </button>
-      </div>
-    </div>
-  );
+  return <article className="bg-white border border-emerald-100 rounded-2xl p-5 space-y-3 shadow-sm">
+    <p className="text-xs text-slate-500">Đơn #{license.orderId} · License #{license.licenseId}</p>
+    <h2 className="font-bold">{license.ProductName}</h2>
+    <code className="block bg-slate-50 rounded-lg p-3 break-all">{key || license.maskedKey}</code>
+    {active ? <div className="flex gap-3 text-sm">
+      <button disabled={busy} onClick={() => request('reveal')} className="bg-emerald-700 text-white rounded-lg px-3 py-2">{key ? 'Ẩn mã' : 'Xem mã'}</button>
+      {license.hasFile && <button disabled={busy} onClick={() => request('download-link')} className="border rounded-lg px-3 py-2">Tải tài nguyên</button>}
+    </div> : <p className="text-amber-800 text-sm">Đang chờ xác nhận thanh toán</p>}
+    {license.FileSha256 && <p className="break-all text-xs text-slate-500">SHA-256 · {license.FileSha256}</p>}
+    {error && <p role="alert" className="text-rose-700">{error}</p>}
+  </article>;
 }

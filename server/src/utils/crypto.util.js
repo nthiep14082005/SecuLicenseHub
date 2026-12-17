@@ -84,7 +84,7 @@ function createSignedDownloadToken({ licenseId, userId, filename, ttlSeconds = e
  * Xác thực Signed Download Token: kiểm tra chữ ký HMAC + hạn sử dụng.
  */
 function verifySignedDownloadToken(token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) {
+  if (!token || typeof token !== 'string' || token.split('.').length !== 2) {
     return { valid: false, reason: 'Token không đúng định dạng' };
   }
 
@@ -112,7 +112,7 @@ function verifySignedDownloadToken(token) {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (!payload.exp || nowSec > Number(payload.exp)) {
+  if (!Number.isSafeInteger(payload?.exp) || nowSec >= payload.exp) {
     return { valid: false, reason: 'Signed URL đã hết hạn (quá 300 giây)' };
   }
 
