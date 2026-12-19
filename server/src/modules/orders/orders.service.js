@@ -1,6 +1,7 @@
 const { query, withTransaction } = require('../../db/pool');
 const { signOrderHmac, verifyOrderHmac } = require('../../utils/crypto.util');
 const { writeAuditLog } = require('../../utils/audit.util');
+const { syncChangedProducts } = require('../search/search.service');
 const env = require('../../config/env');
 
 const MAX_INTEGER = 2147483647;
@@ -128,6 +129,8 @@ async function createOrder(body, user, req) {
     }
     return { ...mapOrder(order), items: lines.map(({ licenseIds, ...line }) => line) };
   });
+  // Search reads live stock from PostgreSQL, so indexing must not delay checkout.
+  void syncChangedProducts(result.items.map(item => item.ProductID));
   await writeAuditLog({ userId, action: 'ORDER_CREATED', resource: 'orders', req, metadata: { orderId: result.orderId } });
   return result;
 }
@@ -317,7 +320,7 @@ async function updateOrderStatus({ orderId, status, user, req }) {
     );
   }
 
-  const { updatedOrder, previousStatus } = await withTransaction(async (client) => {
+  const { updatedOrder, previousStatus, restockedIds } = await withTransaction(async (client) => {
     const existingResult = await client.query(
       `SELECT order_id, user_id, customer_name, customer_email, payment_method,
               total_amount, integrity_hmac, status, note, created_at
@@ -349,7 +352,8 @@ async function updateOrderStatus({ orderId, status, user, req }) {
       [nextStatus, parsedOrderId]
     );
 
-    if (nextStatus === 'CANCELLED' && existing.status !== 'CANCELLED') {
+    const restockedIds = [];
+    if (nextStatus === 'CANCELLED') {
       const detailsResult = await client.query(
         `SELECT product_id, quantity
          FROM order_details
@@ -358,6 +362,7 @@ async function updateOrderStatus({ orderId, status, user, req }) {
       );
 
       for (const detail of detailsResult.rows) {
+        restockedIds.push(detail.product_id);
         await client.query(
           `UPDATE products
            SET quantity = quantity + $1
@@ -379,10 +384,12 @@ async function updateOrderStatus({ orderId, status, user, req }) {
 
     return {
       updatedOrder: updateResult.rows[0],
+      restockedIds,
       previousStatus: existing.status
     };
   });
 
+  if (restockedIds.length) void syncChangedProducts(restockedIds);
   await writeAuditLog({
     userId: user?.userId || null,
     action: 'ORDER_STATUS_UPDATED',

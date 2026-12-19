@@ -13,7 +13,7 @@ const {
   assertNoPathTraversal
 } = require('../../middlewares/upload.middleware');
 const { provisionKeys } = require('../licenses/inventory');
-const { syncProductsToMeilisearch } = require('../search/search.service');
+const { syncChangedProducts } = require('../search/search.service');
 
 const PRODUCTS_UPLOAD_DIR = path.resolve(__dirname, '../../../uploads/products');
 const CLONE_SUFFIX = ' (Copy)';
@@ -57,14 +57,6 @@ function parseIdsArray(ids) {
     }
   }
   return uniqueIds;
-}
-
-async function safeSyncMeilisearch() {
-  try {
-    await syncProductsToMeilisearch();
-  } catch (err) {
-    console.warn('[Products] Không thể đồng bộ Meilisearch:', err.message);
-  }
 }
 
 function buildClonedName(originalName) {
@@ -298,7 +290,7 @@ async function createProduct({ payload, file, user, req }) {
   });
 
   const created = mapProductRow(insertResult.rows[0]);
-  await safeSyncMeilisearch();
+  await syncChangedProducts([created.ProductID]);
 
   await writeAuditLog({
     userId: user?.userId || null,
@@ -383,7 +375,7 @@ async function updateProduct({ id, payload, file, user, req }) {
   });
 
   const updated = mapProductRow(updateResult.rows[0]);
-  await safeSyncMeilisearch();
+  await syncChangedProducts([updated.ProductID]);
 
   await writeAuditLog({
     userId: user?.userId || null,
@@ -425,7 +417,7 @@ async function deleteProduct({ id, user, req }) {
     throw err;
   }
 
-  await safeSyncMeilisearch();
+  await syncChangedProducts([productId]);
 
   await writeAuditLog({
     userId: user?.userId || null,
@@ -466,9 +458,8 @@ async function bulkDeleteProducts({ ids, user, req }) {
     throw err;
   }
 
-  await safeSyncMeilisearch();
-
   const deletedIds = deletedRows.map((r) => r.product_id);
+  await syncChangedProducts(deletedIds);
   await writeAuditLog({
     userId: user?.userId || null,
     action: 'PRODUCTS_BULK_DELETED',
@@ -531,7 +522,7 @@ async function cloneProduct({ id, user, req }) {
   });
 
   const cloned = mapProductRow(clonedRow);
-  await safeSyncMeilisearch();
+  await syncChangedProducts([cloned.ProductID]);
 
   await writeAuditLog({
     userId: user?.userId || null,
@@ -595,7 +586,7 @@ async function bulkCloneProducts({ ids, user, req }) {
   });
 
   const items = clonedRows.map((row) => mapProductRow(row));
-  await safeSyncMeilisearch();
+  await syncChangedProducts(items.map(item => item.ProductID));
 
   await writeAuditLog({
     userId: user?.userId || null,
@@ -775,7 +766,7 @@ async function importProducts({ file, user, req }) {
     return created;
   });
 
-  await safeSyncMeilisearch();
+  await syncChangedProducts(insertedItems.map(item => item.ProductID));
 
   await writeAuditLog({
     userId: user?.userId || null,

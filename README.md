@@ -6,6 +6,8 @@
 
 ## Chạy thử bản tích hợp trên máy
 
+Xem [hướng dẫn kiểm thử](guides/KICH_BAN_KIEM_THU.md) để thử các truy vấn tiếng Việt, kiểm tra đồng bộ Meilisearch và ghi kết quả cho hai môn.
+
 Cần Node.js 20+ và Docker Desktop đang chạy. Từ thư mục SecuLicenseHub, chạy lần lượt
 
 ```sh

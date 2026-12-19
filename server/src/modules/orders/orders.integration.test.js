@@ -1,6 +1,6 @@
 // Run: node --test src/modules/orders/orders.integration.test.js (from server/).
 // Uses a disposable PostgreSQL 16 Docker container; never uses the project's DB.
-const { test, before, beforeEach, after } = require('node:test');
+const { test, before, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -70,6 +70,11 @@ before(async () => {
   await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
   baseUrl = `http://127.0.0.1:${server.address().port}/api/orders`;
 }, { timeout: 180000 });
+
+// Do not truncate the next fixture or stop Docker while a stock update is in flight.
+afterEach(async () => {
+  if (pool) await require('../search/search.service').waitForIndexing();
+});
 
 after(async () => {
   try {
@@ -371,4 +376,72 @@ test('TOTP challenge requires the second factor before returning a session', asy
     challengeToken: challenge.challengeToken, method: 'totp', code: authenticator.generate(secret)
   });
   assert.deepEqual(await api('orders', verified.token), []);
+});
+
+test('Vietnamese category phrases, strict matching, filters and page boundaries', async () => {
+  const { seed } = require('../../db/seed');
+  await seed('Az1' + randomBytes(15).toString('hex'));
+  const { searchProducts } = require('../search/search.service');
+  for (const [q, name] of [
+    ['Bản quyền JetBrains!', 'JetBrains All Products Pack'],
+    ['ban quyen jetbrains', 'JetBrains All Products Pack'],
+    ['tai lieu bao mat', 'Bảo mật Web'],
+    ['TÀI LIỆU   BẢO MẬT', 'Bảo mật Web'],
+    ['ma nguon node 2fa', 'Node.js Auth & 2FA'],
+    ['jetbrain', 'JetBrains All Products Pack']
+  ]) {
+    const result = await searchProducts({ q });
+    assert.equal(result.source, searchStarted ? 'meilisearch' : 'postgres', q);
+    assert.deepEqual(result.data.map(item => item.ProductName), [name], q);
+    assert.equal(Object.keys(result.data[0]).length, 10);
+  }
+  for (const params of [
+    { q: 'ban quyen zzznonexistent' }, { q: 'jetbrain', maxPrice: 1000000 },
+    { q: 'jetbrains', type: 'API Quota' }, { q: '!!!' }
+  ]) assert.equal((await searchProducts(params)).pagination.totalItems, 0);
+  const params = { q: 'tai lieu', type: 'E-Book Kỹ thuật', maxPrice: 150000, limit: 3 };
+  const first = await searchProducts(params);
+  const second = await searchProducts({ ...params, page: 2 });
+  assert.deepEqual(first.pagination, { page: 1, limit: 3, totalItems: 5, totalPages: 2 });
+  assert.equal(second.data.length, 2);
+  assert.equal(new Set([...first.data, ...second.data].map(p => p.ProductID)).size, 5);
+  assert.equal((await searchProducts({ ...params, page: 3 })).data.length, 0);
+  assert.equal((await searchProducts({ type: 'Plugin & UI Kit', limit: 4 })).pagination.totalItems, 9);
+  await api('search?limit=0', null, undefined, 'GET', 400);
+  await api('search/sync', null, {}, 'POST', 401);
+  const customer = jwt.sign({ userId: 1, role: 'CUSTOMER' }, process.env.JWT_SECRET);
+  await api('search/sync', customer, {}, 'POST', 403);
+});
+
+test('product edits, deletion and stock changes reach the search index', { skip: process.env.TEST_MEILI !== '1' }, async () => {
+  const admin = jwt.sign({ userId: 3, role: 'ADMIN' }, process.env.JWT_SECRET);
+  const product = { ProductName: 'OrbitCatalog', ProductType: 'Source Code', Quantity: 2, Price: 50000, Unit: 'Gói' };
+  await api('search/sync', admin, {});
+  const { ProductID } = await api('products', admin, product, 'POST', 201);
+  const route = 'products/' + ProductID;
+  const path = process.env.MEILI_HOST + '/indexes/' + require('../../config/env').meili.indexProducts + '/documents/';
+  const indexed = id => fetch(path + id, { headers: { Authorization: 'Bearer ' + process.env.MEILI_MASTER_KEY } });
+  assert.equal((await api('search?q=OrbitCatalog'))[0].ProductID, ProductID);
+  await api(route, admin, { ...product, ProductName: 'LunarShelf' }, 'PUT');
+  assert.deepEqual(await api('search?q=OrbitCatalog'), []);
+  assert.equal((await api('search?q=LunarShelf'))[0].ProductID, ProductID);
+  const clone = await api(route + '/clone', admin, {}, 'POST', 201);
+  await api('products/' + clone.ProductID, admin, undefined, 'DELETE');
+  assert.equal((await indexed(clone.ProductID)).status, 404);
+  async function expectStock(quantity) {
+    const results = await api('search?q=LunarShelf');
+    assert.equal(results[0].Quantity, quantity);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const response = await indexed(ProductID);
+      if (response.ok && (await response.json()).Quantity === quantity) return;
+      await delay(100);
+    }
+    assert.fail('Expected stock in Meilisearch: ' + quantity);
+  }
+
+  const order = await place(body([{ ProductID, Quantity: 1 }]));
+  assert.equal(order.status, 201);
+  await expectStock(1);
+  await api('orders/' + order.body.data.orderId + '/status', admin, { status: 'CANCELLED' }, 'PATCH');
+  await expectStock(2);
 });
