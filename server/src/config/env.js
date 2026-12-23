@@ -32,6 +32,8 @@ if (!/^[0-9a-fA-F]{64}$/.test(aesKeyHex)) {
   throw new Error('[Env] AES_256_SECRET_HEX phải đúng 64 ký tự hex (32 bytes cho AES-256-GCM).');
 }
 
+const aiTimeoutMs = Number(process.env.AI_REQUEST_TIMEOUT_MS || 10000);
+
 const env = {
   nodeEnv: NODE_ENV,
   isProduction,
@@ -68,8 +70,35 @@ const env = {
   },
 
   gemini: {
-    apiKey: process.env.GEMINI_API_KEY || '',
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+    apiKey: (process.env.GEMINI_API_KEY || '').trim(),
+    model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim()
+  },
+
+  // Cấu hình đa nhà cung cấp AI (tất cả đều tùy chọn — thiếu key hệ thống tự chạy fallback)
+  ai: {
+    timeoutMs: Number.isFinite(aiTimeoutMs) && aiTimeoutMs > 0 ? aiTimeoutMs : 10000,
+    textProviderOrder: String(process.env.AI_TEXT_PROVIDER_ORDER || 'gemini,deepseek,muse')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    providers: {
+      gemini: {
+        apiKey: (process.env.GEMINI_API_KEY || '').trim(),
+        model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim()
+      },
+      deepseek: {
+        apiKey: (process.env.DEEPSEEK_API_KEY || '').trim(),
+        baseUrl: (process.env.DEEPSEEK_BASE_URL || 'https://openrouter.ai/api/v1')
+          .trim()
+          .replace(/\/+$/, ''),
+        model: (process.env.DEEPSEEK_MODEL || 'deepseek/deepseek-chat-v3-0324:free').trim()
+      },
+      muse: {
+        apiKey: (process.env.MUSE_API_KEY || '').trim(),
+        baseUrl: (process.env.MUSE_BASE_URL || '').trim().replace(/\/+$/, ''),
+        model: (process.env.MUSE_MODEL || '').trim()
+      }
+    }
   },
 
   vietqr: {

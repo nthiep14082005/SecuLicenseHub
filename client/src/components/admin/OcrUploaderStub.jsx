@@ -32,8 +32,10 @@ export default function OcrUploaderStub({ onExtracted }) {
       }
 
       setStatus({
-        type: 'success',
-        message: 'AI OCR đã bóc tách và điền tự động thông tin vào biểu mẫu.'
+        type: extracted?.isFallback ? 'warning' : 'success',
+        message: extracted?.isFallback
+          ? 'Đã điền dữ liệu OCR mẫu (fallback): không gọi được Gemini Vision — thiếu GEMINI_API_KEY, sai GEMINI_MODEL hoặc lỗi kết nối. Xem log server.'
+          : 'AI OCR đã bóc tách và điền tự động thông tin vào biểu mẫu.'
       });
     } catch (err) {
       setStatus({

@@ -1,6 +1,9 @@
-const { GoogleGenAI } = require('@google/genai');
-
-const env = require('../../config/env');
+const {
+  createGeminiClient,
+  getAiRuntimeConfig,
+  parseJsonSafe,
+  sanitizeAiErrorMessage
+} = require('../ai/aiProvider.service');
 const { validateImageMagicBytes } = require('../../middlewares/upload.middleware');
 const { writeAuditLog } = require('../../utils/audit.util');
 
@@ -12,21 +15,21 @@ const ALLOWED_PRODUCT_TYPES = [
   'E-Book Kỹ thuật'
 ];
 
+const FALLBACK_OCR_DATA = {
+  ProductName: 'JetBrains All Products Pack 1 Năm (OCR Mẫu)',
+  ProductType: 'License Key',
+  Quantity: 10,
+  Unit: 'License',
+  Price: 1850000,
+  Description:
+    'Dữ liệu mẫu tự động (fallback) khi thiếu GEMINI_API_KEY, GEMINI_MODEL không khả dụng hoặc không kết nối được Gemini Vision.',
+  isFallback: true
+};
 
 function createHttpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
-}
-
-function parseJsonResponse(rawText) {
-  if (!rawText || typeof rawText !== 'string') return null;
-  const cleaned = rawText
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  return JSON.parse(cleaned);
 }
 
 function normalizeOcrResult(parsed) {
@@ -58,6 +61,7 @@ function normalizeOcrResult(parsed) {
 
 /**
  * Bóc tách thông tin Product từ ảnh phiếu nhập/nhãn bản quyền bằng Gemini Vision.
+ * Fallback về dữ liệu mẫu hợp lệ (kèm isFallback: true) nếu thiếu API key hoặc lỗi mạng.
  */
 async function extractProductFromImage({ file, user, req }) {
   if (!file || !Buffer.isBuffer(file.buffer)) {
@@ -84,9 +88,11 @@ async function extractProductFromImage({ file, user, req }) {
     );
   }
 
-  let extracted;
+  let extracted = { ...FALLBACK_OCR_DATA };
+  const { providers, timeoutMs } = getAiRuntimeConfig();
+  const geminiCfg = providers.gemini;
 
-  if (env.gemini.apiKey && env.gemini.apiKey.trim().length > 0) {
+  if (geminiCfg?.apiKey) {
     const prompt = [
       'Bạn là hệ thống OCR chuyên bóc tách thông tin sản phẩm phần mềm/tài nguyên số từ ảnh hóa đơn hoặc phiếu nhập kho.',
       'Hãy đọc ảnh đính kèm và trả về DUY NHẤT một JSON object hợp lệ (không giải thích thêm) gồm đúng 6 khóa sau:',
@@ -100,9 +106,9 @@ async function extractProductFromImage({ file, user, req }) {
     ].join('\n');
 
     try {
-      const ai = new GoogleGenAI({ apiKey: env.gemini.apiKey });
+      const ai = createGeminiClient(geminiCfg.apiKey, timeoutMs);
       const response = await ai.models.generateContent({
-        model: env.gemini.model,
+        model: geminiCfg.model || 'gemini-3.5-flash-lite',
         contents: [
           {
             inlineData: {
@@ -117,15 +123,16 @@ async function extractProductFromImage({ file, user, req }) {
         }
       });
 
-      const parsed = parseJsonResponse(response?.text);
-      if (parsed && typeof parsed === 'object') {
+      const parsed = parseJsonSafe(response?.text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         extracted = normalizeOcrResult(parsed);
       }
-    } catch {
-      throw createHttpError(503, 'Không đọc được ảnh bằng Gemini. Vui lòng nhập thủ công.');
+    } catch (err) {
+      const safeMsg = sanitizeAiErrorMessage(err, [geminiCfg.apiKey]);
+      console.warn(`[OCR] Gemini Vision lỗi, dùng dữ liệu fallback: ${safeMsg}`);
+      extracted = { ...FALLBACK_OCR_DATA };
     }
   }
-  if (!extracted) throw createHttpError(503, 'OCR chưa sẵn sàng. Vui lòng nhập thủ công.');
 
   await writeAuditLog({
     userId: user?.userId || null,
@@ -144,5 +151,6 @@ async function extractProductFromImage({ file, user, req }) {
 }
 
 module.exports = {
-  extractProductFromImage
+  extractProductFromImage,
+  FALLBACK_OCR_DATA
 };

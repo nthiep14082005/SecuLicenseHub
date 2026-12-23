@@ -11,7 +11,9 @@ exports.extractProductFromImage = async (req, res, next) => {
 
     return sendSuccess(res, {
       statusCode: 200,
-      message: 'Bóc tách thông tin sản phẩm từ ảnh thành công',
+      message: data.isFallback
+        ? 'Trả về dữ liệu OCR mẫu (chế độ fallback)'
+        : 'Bóc tách thông tin sản phẩm từ ảnh thành công',
       data
     });
   } catch (err) {

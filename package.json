@@ -5,7 +5,8 @@
   "description": "Root workspace runner for SecuLicense Hub (Backend + Frontend)",
   "scripts": {
     "demo": "npm run build:client && node server/demo.js",
-    "test": "node --test server/src/modules/orders/orders.integration.test.js",
+    "test": "node --test server/src/modules/ai/aiProvider.test.js server/src/modules/orders/orders.integration.test.js",
+    "test:ai": "node --test server/src/modules/ai/aiProvider.test.js",
     "dev": "concurrently --prefix \"[{name}]\" -n SERVER,CLIENT -c green,yellow \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",

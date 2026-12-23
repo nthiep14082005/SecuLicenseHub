@@ -40,5 +40,11 @@ const { analyze } = require('./analyze.service');
 
 exports.analyzeAuditLogsWithAi = endpoint(async req => {
   const data = await analyze(req.body);
-  return { data, message: data.source === 'gemini' ? 'Phân tích của Gemini' : 'Thống kê theo mức cảnh báo (không dùng AI)' };
+  return {
+    data,
+    message:
+      data.source !== 'local'
+        ? `Phân tích bởi AI (${data.source})`
+        : 'Thống kê theo mức cảnh báo (không dùng AI)'
+  };
 });

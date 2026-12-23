@@ -36,7 +36,10 @@ Object.assign(process.env, local, {
   SEPAY_ENV: local.SEPAY_ENV || 'sandbox',
   SEPAY_MERCHANT_ID: local.SEPAY_MERCHANT_ID || '',
   SEPAY_SECRET_KEY: local.SEPAY_SECRET_KEY || '',
-  GEMINI_API_KEY: local.GEMINI_API_KEY || '', SMTP_USER: '', SMTP_PASS: '', TELEGRAM_BOT_TOKEN: ''
+  GEMINI_API_KEY: local.GEMINI_API_KEY || '',
+  DEEPSEEK_API_KEY: local.DEEPSEEK_API_KEY || '',
+  MUSE_API_KEY: local.MUSE_API_KEY || '',
+  SMTP_USER: '', SMTP_PASS: '', TELEGRAM_BOT_TOKEN: ''
 });
 
 async function start() {

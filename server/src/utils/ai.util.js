@@ -1,19 +1,8 @@
-const { GoogleGenAI } = require('@google/genai');
-const { gemini } = require('../config/env');
+const { generateJsonWithFallback } = require('../modules/ai/aiProvider.service');
 
 async function generateJson(systemInstruction, input) {
-  if (!gemini.apiKey) return null;
-  try {
-    const ai = new GoogleGenAI({ apiKey: gemini.apiKey, httpOptions: { timeout: 10000 } });
-    const result = await ai.models.generateContent({
-      model: gemini.model,
-      contents: JSON.stringify(input),
-      config: { responseMimeType: 'application/json', temperature: 0.1, systemInstruction }
-    });
-    return JSON.parse(result.text);
-  } catch {
-    return null;
-  }
+  const result = await generateJsonWithFallback(systemInstruction, input);
+  return result?.data || null;
 }
 
 module.exports = { generateJson };
