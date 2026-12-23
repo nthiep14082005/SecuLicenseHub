@@ -17,7 +17,8 @@ const {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BCRYPT_SALT_ROUNDS = 10;
-const MAX_FAILED_LOGIN_ATTEMPTS = 10;
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOCK_DURATION_MS = 15 * 60 * 1000;
 const EMAIL_OTP_TTL_MS = 5 * 60 * 1000;
 const TELEGRAM_OTP_TTL_MS = 5 * 60 * 1000;
 const TOTP_SETUP_TTL_MS = 10 * 60 * 1000;
@@ -200,7 +201,7 @@ async function register({ fullName, email, password, req }) {
 }
 
 /**
- * Đăng nhập: kiểm tra sai mật khẩu tối đa 10 lần (quá 10 lần xóa vĩnh viễn tài khoản), 2FA 3 phương thức và cấp Session JWT.
+ * Đăng nhập: tạm khóa 15 phút sau 5 lần sai mật khẩu, kiểm tra 2FA 3 phương thức và cấp Session JWT.
  */
 async function login({ email, password, totpCode, req }) {
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -251,36 +252,29 @@ async function login({ email, password, totpCode, req }) {
   const passwordValid = await bcrypt.compare(password, user.password_hash);
   if (!passwordValid) {
     const nextAttempts = Number(user.failed_login_attempts || 0) + 1;
-    if (nextAttempts > MAX_FAILED_LOGIN_ATTEMPTS) {
-      await withTransaction(async (client) => {
-        await client.query('UPDATE orders SET user_id = NULL WHERE user_id = $1', [user.user_id]);
-        await client.query('UPDATE license_keys SET owner_user_id = NULL WHERE owner_user_id = $1', [
-          user.user_id
-        ]);
-        await client.query('UPDATE audit_logs SET user_id = NULL WHERE user_id = $1', [
-          user.user_id
-        ]);
-        await client.query('DELETE FROM users WHERE user_id = $1', [user.user_id]);
-      });
-
-      removeUserTwoFaPrefs(user.user_id);
+    if (nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+      const lockedUntil = new Date(Date.now() + LOCK_DURATION_MS);
+      await query(
+        'UPDATE users SET failed_login_attempts = $1, locked_until = $2 WHERE user_id = $3',
+        [nextAttempts, lockedUntil, user.user_id]
+      );
 
       await writeAuditLog({
-        userId: null,
-        action: 'ACCOUNT_PERMANENTLY_DELETED_BRUTEFORCE',
+        userId: user.user_id,
+        action: 'ACCOUNT_LOCKED',
         resource: cleanEmail,
         req,
-        severity: 'CRITICAL',
+        severity: 'HIGH',
         metadata: {
-          deletedUserId: user.user_id,
-          role: user.role,
-          failedAttempts: nextAttempts
+          failedAttempts: nextAttempts,
+          lockedUntil: lockedUntil.toISOString(),
+          lockMinutes: 15
         }
       });
 
       throw createHttpError(
-        410,
-        'Tài khoản đã bị xóa vĩnh viễn do nhập sai mật khẩu quá 10 lần liên tiếp.'
+        423,
+        'Tài khoản đã bị tạm khóa 15 phút do nhập sai mật khẩu 5 lần liên tiếp.'
       );
     }
 
@@ -298,7 +292,7 @@ async function login({ email, password, totpCode, req }) {
     });
     throw createHttpError(
       401,
-      `Email hoặc mật khẩu không chính xác (sai ${nextAttempts}/${MAX_FAILED_LOGIN_ATTEMPTS} lần — quá 10 lần tài khoản sẽ bị xóa vĩnh viễn)`
+      `Email hoặc mật khẩu không chính xác (sai ${nextAttempts}/${MAX_FAILED_LOGIN_ATTEMPTS} lần)`
     );
   }
 

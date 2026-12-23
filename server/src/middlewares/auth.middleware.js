@@ -34,6 +34,14 @@ function requireAuth(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, env.auth.jwtSecret);
+    if (
+      decoded.purpose ||
+      !Number.isInteger(decoded.userId) ||
+      decoded.userId < 1 ||
+      !['ADMIN', 'CUSTOMER'].includes(decoded.role)
+    ) {
+      throw new Error('Invalid session');
+    }
     req.user = {
       userId: decoded.userId,
       email: decoded.email,
@@ -58,6 +66,14 @@ function optionalAuth(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, env.auth.jwtSecret);
+    if (
+      decoded.purpose ||
+      !Number.isInteger(decoded.userId) ||
+      decoded.userId < 1 ||
+      !['ADMIN', 'CUSTOMER'].includes(decoded.role)
+    ) {
+      throw new Error('Invalid session');
+    }
     req.user = {
       userId: decoded.userId,
       email: decoded.email,
