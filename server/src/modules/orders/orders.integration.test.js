@@ -57,6 +57,9 @@ before(async () => {
   process.env.VIETQR_BANK_ID = 'MB';
   process.env.VIETQR_ACCOUNT_NO = '0000000000';
   process.env.VIETQR_ACCOUNT_NAME = 'TEST ONLY';
+  process.env.SEPAY_ENV = 'sandbox';
+  process.env.SEPAY_MERCHANT_ID = '';
+  process.env.SEPAY_SECRET_KEY = '';
   ({ pool } = require('../../db/pool'));
   jwt = require('jsonwebtoken');
   cryptoHelpers = require('../../utils/crypto.util');
@@ -444,4 +447,263 @@ test('product edits, deletion and stock changes reach the search index', { skip:
   await expectStock(1);
   await api('orders/' + order.body.data.orderId + '/status', admin, { status: 'CANCELLED' }, 'PATCH');
   await expectStock(2);
+});
+
+test('VietQR local sandbox QR session, IDOR protection, sandbox guard, underpayment check and license unlock', async () => {
+  process.env.VIETQR_SANDBOX = 'true';
+  process.env.VIETQR_CLIENT_USERNAME = '';
+  process.env.VIETQR_CLIENT_PASSWORD = '';
+
+  const created = await place(body([{ ProductID: 1, Quantity: 1 }]));
+  assert.equal(created.status, 201);
+  const orderId = created.body.data.orderId;
+  assert.equal(created.body.data.payment.sandboxEnabled, true);
+
+  const qrRes = await request(`/${orderId}/vietqr`);
+  assert.equal(qrRes.status, 200);
+  assert.equal(qrRes.body.data.provider, 'local_sandbox');
+  assert.match(qrRes.body.data.qrDataUrl, /^data:image\/png;base64,/);
+
+  // IDOR: Customer 2 cannot view QR session or simulate payment on Customer 1's order
+  assert.equal((await request(`/${orderId}/vietqr`, { userId: 2 })).status, 403);
+  assert.equal((await request(`/${orderId}/vietqr/simulate`, { method: 'POST', payload: {}, userId: 2 })).status, 403);
+
+  // Production guard: disabling VIETQR_SANDBOX blocks simulation
+  process.env.VIETQR_SANDBOX = 'false';
+  assert.equal((await request(`/${orderId}/vietqr/simulate`, { method: 'POST', payload: {} })).status, 403);
+  process.env.VIETQR_SANDBOX = 'true';
+
+  // Underpayment simulation is rejected and leaves order PENDING
+  assert.equal((await request(`/${orderId}/vietqr/simulate`, { method: 'POST', payload: { amount: 1000 } })).status, 400);
+  assert.equal((await pool.query('SELECT status FROM orders WHERE order_id = $1', [orderId])).rows[0].status, 'PENDING');
+
+  // Valid sandbox payment simulation confirms order and unlocks license reveal
+  const simRes = await request(`/${orderId}/vietqr/simulate`, { method: 'POST', payload: {} });
+  assert.equal(simRes.status, 200);
+  assert.equal(simRes.body.data.order.status, 'CONFIRMED');
+  assert.match(simRes.body.data.transaction.referenceNumber, /^VQR-SBX-/);
+
+  const customerToken = jwt.sign({ userId: 1, role: 'CUSTOMER' }, process.env.JWT_SECRET);
+  const [license] = await api('licenses/my', customerToken);
+  assert.match((await api(`licenses/${license.licenseId}/reveal`, customerToken, {})).licenseKey, /^TEST-/);
+});
+
+test('VietQR dev.vietqr.org API client and inbound transaction-sync webhook verify auth, HMAC and idempotency', async () => {
+  const http = require('node:http');
+  const calls = [];
+  const mockVietqr = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      calls.push({ url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/vqr/api/token_generate') {
+        res.end(JSON.stringify({ access_token: 'mock_vqr_access_token', token_type: 'Bearer', expires_in: 300 }));
+        return;
+      }
+      if (req.url === '/vqr/api/qr/generate-customer') {
+        res.end(JSON.stringify({ qrCode: '00020101021238570010A00000072701270006970422011300000000000208QRIBFTTA530370454061250005802VN6304ABCD' }));
+        return;
+      }
+      if (req.url === '/vqr/bank/api/test/transaction-callback') {
+        res.end(JSON.stringify({ status: 'SUCCESS', message: '' }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ message: 'Not found' }));
+    });
+  });
+
+  await new Promise((resolve) => mockVietqr.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockVietqr.address().port;
+
+  process.env.VIETQR_SANDBOX = 'true';
+  process.env.VIETQR_API_BASE_URL = `http://127.0.0.1:${mockPort}`;
+  process.env.VIETQR_CLIENT_USERNAME = 'sandbox_client';
+  process.env.VIETQR_CLIENT_PASSWORD = 'sandbox_password';
+  process.env.VIETQR_WEBHOOK_USERNAME = 'partner_hook_user';
+  process.env.VIETQR_WEBHOOK_PASSWORD = 'partner_hook_pass';
+  process.env.VIETQR_WEBHOOK_SECRET = 'webhook_shared_secret_key_test';
+
+  try {
+    const created = await place(body([{ ProductID: 1, Quantity: 1 }]));
+    const orderId = created.body.data.orderId;
+
+    // 1. Outbound dev.vietqr.org QR generation
+    const qrRes = await request(`/${orderId}/vietqr`);
+    assert.equal(qrRes.status, 200);
+    assert.equal(qrRes.body.data.provider, 'vietqr_dev_api');
+    assert.match(qrRes.body.data.qrDataUrl, /^data:image\/png;base64,/);
+    assert.ok(calls.some((c) => c.url === '/vqr/api/qr/generate-customer'));
+
+    // 2. Partner Inbound token_generate (Basic Auth)
+    const badTokenRes = await fetch(`${baseUrl}/vietqr/token_generate`, {
+      method: 'POST',
+      headers: { Authorization: 'Basic ' + Buffer.from('wrong:creds').toString('base64') }
+    });
+    assert.equal(badTokenRes.status, 401);
+
+    const okTokenRes = await fetch(`${baseUrl}/vietqr/token_generate`, {
+      method: 'POST',
+      headers: { Authorization: 'Basic ' + Buffer.from('partner_hook_user:partner_hook_pass').toString('base64') }
+    });
+    assert.equal(okTokenRes.status, 200);
+    const { access_token: webhookJwt } = await okTokenRes.json();
+    assert.ok(webhookJwt);
+
+    // 3. Forged Bearer token rejected on transaction-sync
+    const forgedHook = await fetch(`${baseUrl}/vietqr/transaction-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer forged_token' },
+      body: JSON.stringify({ bankCode: 'MB', bankAccount: '0000000000', amount: 125000, transType: 'C', content: `SECULICENSE_${orderId}` })
+    });
+    assert.equal(forgedHook.status, 401);
+
+    // 4. Valid inbound transaction-sync confirms order and duplicate retry is idempotent
+    const payload = {
+      bankCode: 'MB',
+      bankAccount: '0000000000',
+      amount: 125000,
+      transType: 'C',
+      content: `Chuyen khoan SECULICENSE ${orderId}`,
+      referenceNumber: 'FT26357000123',
+      orderId: `SECU${orderId}`
+    };
+    const firstSync = await fetch(`${baseUrl}/vietqr/transaction-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookJwt}` },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(firstSync.status, 200);
+    const firstJson = await firstSync.json();
+    assert.equal(firstJson.error, false);
+    assert.equal(firstJson.errorReason, '000');
+    assert.equal(firstJson.object.idempotent, false);
+
+    const secondSync = await fetch(`${baseUrl}/vietqr/transaction-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookJwt}` },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(secondSync.status, 200);
+    assert.equal((await secondSync.json()).object.idempotent, true);
+
+    // 5. Tampered DB total_amount breaks HMAC and blocks webhook confirmation
+    const secondOrder = await place(body([{ ProductID: 1, Quantity: 1 }]));
+    const secondId = secondOrder.body.data.orderId;
+    await pool.query('UPDATE orders SET total_amount = 1000 WHERE order_id = $1', [secondId]);
+    const tamperedSync = await fetch(`${baseUrl}/vietqr/transaction-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookJwt}` },
+      body: JSON.stringify({
+        bankCode: 'MB',
+        bankAccount: '0000000000',
+        amount: 1000,
+        transType: 'C',
+        content: `SECULICENSE_${secondId}`
+      })
+    });
+    assert.equal(tamperedSync.status, 409);
+    assert.equal((await tamperedSync.json()).errorReason, 'ORDER_INTEGRITY_FAILED');
+  } finally {
+    delete process.env.VIETQR_API_BASE_URL;
+    delete process.env.VIETQR_CLIENT_USERNAME;
+    delete process.env.VIETQR_CLIENT_PASSWORD;
+    delete process.env.VIETQR_WEBHOOK_USERNAME;
+    delete process.env.VIETQR_WEBHOOK_PASSWORD;
+    delete process.env.VIETQR_WEBHOOK_SECRET;
+    await new Promise((resolve) => mockVietqr.close(resolve));
+  }
+});
+
+test('SePay Payment Gateway SDK signs VietQR checkout form and IPN validates secret, amount, HMAC and idempotency', async () => {
+  process.env.SEPAY_ENV = 'sandbox';
+  process.env.SEPAY_MERCHANT_ID = 'SP-TEST-MOCK123';
+  process.env.SEPAY_SECRET_KEY = 'spsk_test_' + randomBytes(12).toString('hex');
+
+  try {
+    const created = await place(body([{ ProductID: 1, Quantity: 1 }]));
+    const orderId = created.body.data.orderId;
+
+    // 1. IDOR check on SePay checkout initialization
+    assert.equal((await request(`/${orderId}/sepay/checkout`, { method: 'POST', payload: {}, userId: 2 })).status, 403);
+
+    // 2. Signed SePay form fields via sepay-pg-node
+    const initRes = await request(`/${orderId}/sepay/checkout`, { method: 'POST', payload: {} });
+    assert.equal(initRes.status, 200);
+    assert.equal(initRes.body.data.checkoutUrl, 'https://pay-sandbox.sepay.vn/v1/checkout/init');
+    assert.equal(initRes.body.data.checkoutFormFields.merchant, 'SP-TEST-MOCK123');
+    assert.equal(initRes.body.data.checkoutFormFields.payment_method, 'BANK_TRANSFER');
+    assert.equal(initRes.body.data.checkoutFormFields.order_amount, 125000);
+    assert.ok(initRes.body.data.checkoutFormFields.signature);
+    const invoiceNumber = initRes.body.data.invoiceNumber;
+
+    const ipnUrl = new URL('/sepay/ipn', baseUrl).toString();
+
+    // 3. Invalid X-Secret-Key rejected with 401
+    const badAuth = await fetch(ipnUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Secret-Key': 'wrong_secret' },
+      body: JSON.stringify({
+        notification_type: 'ORDER_PAID',
+        order: { order_invoice_number: invoiceNumber, order_status: 'CAPTURED', order_amount: '125000.00', order_currency: 'VND' }
+      })
+    });
+    assert.equal(badAuth.status, 401);
+
+    // 4. Underpayment IPN rejected with 400
+    const underpay = await fetch(ipnUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Secret-Key': process.env.SEPAY_SECRET_KEY },
+      body: JSON.stringify({
+        notification_type: 'ORDER_PAID',
+        order: { order_invoice_number: invoiceNumber, order_status: 'CAPTURED', order_amount: '10000.00', order_currency: 'VND' }
+      })
+    });
+    assert.equal(underpay.status, 400);
+
+    // 5. Valid IPN confirms order and unlocks license reveal; retry is idempotent
+    const okIpnPayload = {
+      notification_type: 'ORDER_PAID',
+      order: { order_id: 'PAY_MOCK_01', order_invoice_number: invoiceNumber, order_status: 'CAPTURED', order_amount: '125000.00', order_currency: 'VND' },
+      transaction: { transaction_id: 'TX_SEPAY_001' }
+    };
+    const firstIpn = await fetch(ipnUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Secret-Key': process.env.SEPAY_SECRET_KEY },
+      body: JSON.stringify(okIpnPayload)
+    });
+    assert.equal(firstIpn.status, 200);
+    assert.equal((await firstIpn.json()).idempotent, false);
+
+    const retryIpn = await fetch(ipnUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Secret-Key': process.env.SEPAY_SECRET_KEY },
+      body: JSON.stringify(okIpnPayload)
+    });
+    assert.equal(retryIpn.status, 200);
+    assert.equal((await retryIpn.json()).idempotent, true);
+
+    const customerToken = jwt.sign({ userId: 1, role: 'CUSTOMER' }, process.env.JWT_SECRET);
+    const [license] = await api('licenses/my', customerToken);
+    assert.match((await api(`licenses/${license.licenseId}/reveal`, customerToken, {})).licenseKey, /^TEST-/);
+
+    // 6. Tampered DB amount fails HMAC check on SePay IPN
+    const tampered = await place(body([{ ProductID: 1, Quantity: 1 }]));
+    const tamperedId = tampered.body.data.orderId;
+    const tamperedInit = await request(`/${tamperedId}/sepay/checkout`, { method: 'POST', payload: {} });
+    await pool.query('UPDATE orders SET total_amount = 1000 WHERE order_id = $1', [tamperedId]);
+    const tamperedIpn = await fetch(ipnUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Secret-Key': process.env.SEPAY_SECRET_KEY },
+      body: JSON.stringify({
+        notification_type: 'ORDER_PAID',
+        order: { order_invoice_number: tamperedInit.body.data.invoiceNumber, order_status: 'CAPTURED', order_amount: '1000.00', order_currency: 'VND' }
+      })
+    });
+    assert.equal(tamperedIpn.status, 409);
+  } finally {
+    process.env.SEPAY_MERCHANT_ID = '';
+    process.env.SEPAY_SECRET_KEY = '';
+  }
 });

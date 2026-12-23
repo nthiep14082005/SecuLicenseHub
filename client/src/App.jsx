@@ -8,6 +8,7 @@ import Verify2FAPage from './pages/auth/Verify2FAPage';
 import CatalogPage from './pages/portal/CatalogPage';
 import ProductDetailPage from './pages/portal/ProductDetailPage';
 import CheckoutPage from './pages/portal/CheckoutPage';
+import OrderPaymentPage from './pages/portal/OrderPaymentPage';
 import LicenseVaultPage from './pages/portal/LicenseVaultPage';
 import ContactPage from './pages/portal/ContactPage';
 import AdminProductsPage from './pages/admin/AdminProductsPage';
@@ -136,6 +137,7 @@ export default function App() {
         <Route path="/" element={<CatalogPage />} />
         <Route path="/products/:id" element={<ProductDetailPage />} />
         <Route path="/checkout" element={<CheckoutPage />} />
+        <Route path="/orders/:id/payment" element={<OrderPaymentPage />} />
         <Route path="/vault" element={<LicenseVaultPage />} />
         <Route path="/licenses" element={<LicenseVaultPage />} />
         <Route path="/contact" element={<ContactPage />} />

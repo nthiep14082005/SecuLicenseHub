@@ -488,6 +488,16 @@
         }
       }
     },
+    "/api/orders/my/summary": {
+      "get": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Thống kê tổng số lượng đơn hàng cá nhân theo trạng thái (totalOrders, pendingOrders, confirmedOrders, cancelledOrders)",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Số lượng đơn hàng của user" }
+        }
+      }
+    },
     "/api/orders/{id}/status": {
       "patch": {
         "tags": ["Orders & VietQR"],
@@ -521,6 +531,123 @@
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
           "200": { "description": "Trả về valid: true/false" }
+        }
+      }
+    },
+    "/api/orders/{id}/vietqr": {
+      "get": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Lấy phiên thanh toán & mã QR VietQR Sandbox / Live của đơn hàng (chống IDOR)",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "Trả về qrDataUrl, vietqrUrl, provider và trạng thái Sandbox" },
+          "403": { "description": "Từ chối truy cập chéo chủ sở hữu (IDOR)" }
+        }
+      }
+    },
+    "/api/orders/{id}/vietqr/simulate": {
+      "post": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Giả lập thanh toán VietQR Sandbox xác nhận đơn hàng tự động (chỉ mở khi VIETQR_SANDBOX=true)",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amount": { "type": "integer", "description": "Tùy chọn: số tiền giả lập để kiểm thử chống chuyển thiếu tiền" },
+                  "remoteOnly": { "type": "boolean", "description": "Chỉ kích hoạt test/transaction-callback trên dev.vietqr.org và chờ Webhook" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Đơn hàng chuyển sang CONFIRMED và ghi nhận mã tham chiếu giao dịch Sandbox" },
+          "400": { "description": "Số tiền giao dịch không khớp tổng tiền hóa đơn" },
+          "403": { "description": "Chế độ Sandbox đang tắt hoặc vi phạm IDOR" },
+          "409": { "description": "Sai lệch chữ ký HMAC hóa đơn hoặc đơn đã hủy" }
+        }
+      }
+    },
+    "/api/orders/vietqr/token_generate": {
+      "post": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Cấp Bearer Token 300s (Basic Auth) cho hệ thống đối tác VietQR gọi Webhook",
+        "responses": {
+          "200": { "description": "Trả về access_token chuẩn VietQR Partner Auth" },
+          "401": { "description": "Sai thông tin Basic Authorization" }
+        }
+      }
+    },
+    "/api/orders/vietqr/transaction-sync": {
+      "post": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Webhook đồng bộ biến động số dư chuẩn VietQR transaction-sync (Bearer Auth + HMAC + Exact Amount)",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["amount", "content"],
+                "properties": {
+                  "bankCode": { "type": "string", "example": "MB" },
+                  "bankAccount": { "type": "string", "example": "9704229262081070" },
+                  "amount": { "type": "integer", "example": 250000 },
+                  "transType": { "type": "string", "example": "C" },
+                  "content": { "type": "string", "example": "SECULICENSE_1" },
+                  "referenceNumber": { "type": "string", "example": "FT26219310908830" },
+                  "orderId": { "type": "string", "example": "SECU1" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Xác nhận đơn hàng thành công (hỗ trợ Idempotency)" },
+          "400": { "description": "Sai số tiền, tài khoản nhận hoặc mã tham chiếu đơn hàng" },
+          "401": { "description": "Bearer Token Webhook không hợp lệ" },
+          "409": { "description": "Hóa đơn bị sửa giá (sai HMAC-SHA256) hoặc đơn đã bị hủy" }
+        }
+      }
+    },
+    "/api/orders/{id}/sepay/checkout": {
+      "post": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Khởi tạo checkoutUrl & checkoutFormFields ký HMAC bằng SePayPgClient (sepay-pg-node)",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "Trả về checkoutUrl và các trường ẩn đã ký signature cho form POST sang SePay" },
+          "403": { "description": "Từ chối truy cập chéo chủ sở hữu (IDOR)" },
+          "409": { "description": "Sai lệch chữ ký HMAC hoặc đơn không ở trạng thái PENDING" }
+        }
+      }
+    },
+    "/api/orders/{id}/sepay/verify": {
+      "post": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Đối soát Server-to-Server trạng thái CAPTURED của đơn hàng trực tiếp với SePay API",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "Trả về paid: true/false và tự động chuyển đơn sang CONFIRMED khi CAPTURED" }
+        }
+      }
+    },
+    "/sepay/ipn": {
+      "post": {
+        "tags": ["Orders & VietQR"],
+        "summary": "[B] Endpoint nhận thông báo thanh toán tức thời IPN từ cổng SePay (X-Secret-Key + đối soát API + HMAC)",
+        "responses": {
+          "200": { "description": "Ghi nhận IPN thành công (hỗ trợ Idempotency)" },
+          "401": { "description": "X-Secret-Key không hợp lệ hoặc IPN giả mạo" }
         }
       }
     },

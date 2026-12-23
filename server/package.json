@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon",
-    "seed": "node src/db/seed.js"
+    "seed": "node src/db/seed.js",
+    "sync-keys": "node src/modules/licenses/inventory.js"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
@@ -25,6 +26,7 @@
     "otplib": "^12.0.1",
     "pg": "^8.12.0",
     "qrcode": "^1.5.4",
+    "sepay-pg-node": "^1.0.0",
     "swagger-ui-express": "^5.0.1",
     "xlsx": "^0.18.5",
     "xss": "^1.0.15"

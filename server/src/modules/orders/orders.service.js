@@ -2,7 +2,7 @@ const { query, withTransaction } = require('../../db/pool');
 const { signOrderHmac, verifyOrderHmac } = require('../../utils/crypto.util');
 const { writeAuditLog } = require('../../utils/audit.util');
 const { syncChangedProducts } = require('../search/search.service');
-const env = require('../../config/env');
+const { getVietqrRuntimeConfig } = require('./vietqr.service');
 
 const MAX_INTEGER = 2147483647;
 const MAX_AMOUNT = 999999999999; // orders.total_amount NUMERIC(12, 0)
@@ -60,7 +60,8 @@ function normalizeOrder(body) {
 
 function mapOrder(row) {
   const transferContent = `SECULICENSE_${row.order_id}`;
-  const qr = new URL(`https://img.vietqr.io/image/${encodeURIComponent(env.vietqr.bankId)}-${encodeURIComponent(env.vietqr.accountNo)}-compact2.png`);
+  const vqrCfg = getVietqrRuntimeConfig();
+  const qr = new URL(`https://img.vietqr.io/image/${encodeURIComponent(vqrCfg.bankId)}-${encodeURIComponent(vqrCfg.accountNo)}-compact2.png`);
   qr.searchParams.set('amount', String(Number(row.total_amount)));
   qr.searchParams.set('addInfo', transferContent);
   return {
@@ -72,7 +73,14 @@ function mapOrder(row) {
     createdAt: new Date(row.created_at).toISOString(),
     integrityHmac: row.integrity_hmac,
     vietqrUrl: qr.toString(),
-    payment: { ...env.vietqr, transferContent }
+    payment: {
+      bankId: vqrCfg.bankId,
+      accountNo: vqrCfg.accountNo,
+      accountName: vqrCfg.accountName,
+      transferContent,
+      sandboxEnabled: vqrCfg.sandboxEnabled,
+      providerMode: vqrCfg.providerMode
+    }
   };
 }
 
@@ -139,10 +147,27 @@ async function getMyOrders(params, user) {
   const userId = authenticatedUser(user);
   const page = parseInteger(params.page, 'Trang', 1);
   const limit = parseInteger(params.limit, 'Số dòng', 12, 50);
-  const count = await query('SELECT COUNT(*) FROM orders WHERE user_id = $1', [userId]);
+
+  const rawStatus = typeof params.status === 'string' ? params.status.trim().toUpperCase() : '';
+  const whereParts = ['user_id = $1'];
+  const whereArgs = [userId];
+
+  if (rawStatus && rawStatus !== 'ALL') {
+    if (rawStatus === 'PAID') {
+      whereParts.push("status IN ('CONFIRMED', 'COMPLETED')");
+    } else if (VALID_ORDER_STATUSES.has(rawStatus)) {
+      whereArgs.push(rawStatus);
+      whereParts.push(`status = $${whereArgs.length}`);
+    } else {
+      throw new OrderError(400, 'Trạng thái lọc đơn hàng không hợp lệ');
+    }
+  }
+
+  const whereSql = whereParts.join(' AND ');
+  const count = await query(`SELECT COUNT(*) FROM orders WHERE ${whereSql}`, whereArgs);
   const result = await query(
-    'SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC, order_id DESC LIMIT $2 OFFSET $3',
-    [userId, limit, (page - 1) * limit]
+    `SELECT * FROM orders WHERE ${whereSql} ORDER BY created_at DESC, order_id DESC LIMIT $${whereArgs.length + 1} OFFSET $${whereArgs.length + 2}`,
+    [...whereArgs, limit, (page - 1) * limit]
   );
   const details = result.rows.length ? await query(
     `SELECT od.order_id, od.product_id, p.product_name, od.quantity, od.unit_price
@@ -160,6 +185,26 @@ async function getMyOrders(params, user) {
       }))
     })),
     pagination: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) }
+  };
+}
+
+async function getMyOrdersSummary(user) {
+  const userId = authenticatedUser(user);
+  const result = await query(
+    `SELECT
+       COUNT(*)::int AS "totalOrders",
+       COUNT(*) FILTER (WHERE status = 'PENDING')::int AS "pendingOrders",
+       COUNT(*) FILTER (WHERE status IN ('CONFIRMED', 'COMPLETED'))::int AS "confirmedOrders",
+       COUNT(*) FILTER (WHERE status = 'CANCELLED')::int AS "cancelledOrders"
+     FROM orders
+     WHERE user_id = $1`,
+    [userId]
+  );
+  return result.rows[0] || {
+    totalOrders: 0,
+    pendingOrders: 0,
+    confirmedOrders: 0,
+    cancelledOrders: 0
   };
 }
 
@@ -407,7 +452,7 @@ async function updateOrderStatus({ orderId, status, user, req }) {
 }
 
 module.exports = {
-  createOrder, getMyOrders, verifyOrderIntegrity, OrderError,
+  createOrder, getMyOrders, getMyOrdersSummary, verifyOrderIntegrity, OrderError,
   listAllOrders,
   updateOrderStatus
 };

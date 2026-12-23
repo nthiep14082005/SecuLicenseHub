@@ -73,9 +73,27 @@ const env = {
   },
 
   vietqr: {
-    bankId: process.env.VIETQR_BANK_ID || 'MB',
-    accountNo: process.env.VIETQR_ACCOUNT_NO || '0123456789',
-    accountName: process.env.VIETQR_ACCOUNT_NAME || 'SECULICENSE HUB'
+    bankId: (process.env.VIETQR_BANK_ID || 'MB').trim(),
+    accountNo: (process.env.VIETQR_ACCOUNT_NO || '0123456789').trim(),
+    accountName: (process.env.VIETQR_ACCOUNT_NAME || 'SECULICENSE HUB').trim(),
+    sandboxEnabled:
+      process.env.VIETQR_SANDBOX !== undefined
+        ? process.env.VIETQR_SANDBOX === 'true'
+        : !isProduction,
+    apiBaseUrl: (process.env.VIETQR_API_BASE_URL || 'https://dev.vietqr.org')
+      .trim()
+      .replace(/\/+$/, ''),
+    clientUsername: (process.env.VIETQR_CLIENT_USERNAME || '').trim(),
+    clientPassword: (process.env.VIETQR_CLIENT_PASSWORD || '').trim(),
+    webhookUsername: (process.env.VIETQR_WEBHOOK_USERNAME || '').trim(),
+    webhookPassword: (process.env.VIETQR_WEBHOOK_PASSWORD || '').trim(),
+    webhookSecret: (process.env.VIETQR_WEBHOOK_SECRET || '').trim()
+  },
+
+  sepay: {
+    env: (process.env.SEPAY_ENV || (isProduction ? 'production' : 'sandbox')).trim(),
+    merchantId: (process.env.SEPAY_MERCHANT_ID || '').trim(),
+    secretKey: (process.env.SEPAY_SECRET_KEY || '').trim()
   },
 
   smtp: {

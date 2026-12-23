@@ -69,6 +69,10 @@ async function seed(password = process.env.SEED_PASSWORD) {
       count++;
       await provisionKeys(client, id, p.quantity);
     }
+    const existingProducts = await client.query('SELECT product_id, quantity FROM products ORDER BY product_id FOR UPDATE');
+    for (const row of existingProducts.rows) {
+      await provisionKeys(client, row.product_id, row.quantity);
+    }
     return count;
   });
   await syncProductsToMeilisearch().catch(() => console.warn('Chưa đồng bộ được Meilisearch. Có thể đồng bộ lại từ trang quản trị.'));
