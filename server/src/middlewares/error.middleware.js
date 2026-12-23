@@ -12,7 +12,7 @@ function notFoundHandler(req, res) {
 function errorHandler(err, req, res, next) {
   const statusCode = err.statusCode || (err.name === 'MulterError' ? 400 : 500);
 
-  if (!env.isProduction) {
+  if (env.nodeEnv === 'development' && statusCode >= 500) {
     console.error('[ErrorHandler]', err);
   }
 

@@ -5,8 +5,9 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "nodemon src/index.js",
-    "seed": "node src/db/seed.js"
+    "dev": "nodemon",
+    "seed": "node src/db/seed.js",
+    "sync-keys": "node src/modules/licenses/inventory.js"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
@@ -21,9 +22,11 @@
     "jsonwebtoken": "^9.0.2",
     "meilisearch": "^0.41.0",
     "multer": "^1.4.5-lts.1",
+    "nodemailer": "^10.6.1",
     "otplib": "^12.0.1",
     "pg": "^8.12.0",
     "qrcode": "^1.5.4",
+    "sepay-pg-node": "^1.0.0",
     "swagger-ui-express": "^5.0.1",
     "xlsx": "^0.18.5",
     "xss": "^1.0.15"

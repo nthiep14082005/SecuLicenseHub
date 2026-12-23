@@ -1,7 +1,8 @@
 const { query, withTransaction } = require('../../db/pool');
 const { signOrderHmac, verifyOrderHmac } = require('../../utils/crypto.util');
 const { writeAuditLog } = require('../../utils/audit.util');
-const env = require('../../config/env');
+const { syncChangedProducts } = require('../search/search.service');
+const { getVietqrRuntimeConfig } = require('./vietqr.service');
 
 const MAX_INTEGER = 2147483647;
 const MAX_AMOUNT = 999999999999; // orders.total_amount NUMERIC(12, 0)
@@ -59,7 +60,8 @@ function normalizeOrder(body) {
 
 function mapOrder(row) {
   const transferContent = `SECULICENSE_${row.order_id}`;
-  const qr = new URL(`https://img.vietqr.io/image/${encodeURIComponent(env.vietqr.bankId)}-${encodeURIComponent(env.vietqr.accountNo)}-compact2.png`);
+  const vqrCfg = getVietqrRuntimeConfig();
+  const qr = new URL(`https://img.vietqr.io/image/${encodeURIComponent(vqrCfg.bankId)}-${encodeURIComponent(vqrCfg.accountNo)}-compact2.png`);
   qr.searchParams.set('amount', String(Number(row.total_amount)));
   qr.searchParams.set('addInfo', transferContent);
   return {
@@ -71,7 +73,14 @@ function mapOrder(row) {
     createdAt: new Date(row.created_at).toISOString(),
     integrityHmac: row.integrity_hmac,
     vietqrUrl: qr.toString(),
-    payment: { ...env.vietqr, transferContent }
+    payment: {
+      bankId: vqrCfg.bankId,
+      accountNo: vqrCfg.accountNo,
+      accountName: vqrCfg.accountName,
+      transferContent,
+      sandboxEnabled: vqrCfg.sandboxEnabled,
+      providerMode: vqrCfg.providerMode
+    }
   };
 }
 
@@ -128,6 +137,8 @@ async function createOrder(body, user, req) {
     }
     return { ...mapOrder(order), items: lines.map(({ licenseIds, ...line }) => line) };
   });
+  // Search reads live stock from PostgreSQL, so indexing must not delay checkout.
+  void syncChangedProducts(result.items.map(item => item.ProductID));
   await writeAuditLog({ userId, action: 'ORDER_CREATED', resource: 'orders', req, metadata: { orderId: result.orderId } });
   return result;
 }
@@ -136,10 +147,27 @@ async function getMyOrders(params, user) {
   const userId = authenticatedUser(user);
   const page = parseInteger(params.page, 'Trang', 1);
   const limit = parseInteger(params.limit, 'Số dòng', 12, 50);
-  const count = await query('SELECT COUNT(*) FROM orders WHERE user_id = $1', [userId]);
+
+  const rawStatus = typeof params.status === 'string' ? params.status.trim().toUpperCase() : '';
+  const whereParts = ['user_id = $1'];
+  const whereArgs = [userId];
+
+  if (rawStatus && rawStatus !== 'ALL') {
+    if (rawStatus === 'PAID') {
+      whereParts.push("status IN ('CONFIRMED', 'COMPLETED')");
+    } else if (VALID_ORDER_STATUSES.has(rawStatus)) {
+      whereArgs.push(rawStatus);
+      whereParts.push(`status = $${whereArgs.length}`);
+    } else {
+      throw new OrderError(400, 'Trạng thái lọc đơn hàng không hợp lệ');
+    }
+  }
+
+  const whereSql = whereParts.join(' AND ');
+  const count = await query(`SELECT COUNT(*) FROM orders WHERE ${whereSql}`, whereArgs);
   const result = await query(
-    'SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC, order_id DESC LIMIT $2 OFFSET $3',
-    [userId, limit, (page - 1) * limit]
+    `SELECT * FROM orders WHERE ${whereSql} ORDER BY created_at DESC, order_id DESC LIMIT $${whereArgs.length + 1} OFFSET $${whereArgs.length + 2}`,
+    [...whereArgs, limit, (page - 1) * limit]
   );
   const details = result.rows.length ? await query(
     `SELECT od.order_id, od.product_id, p.product_name, od.quantity, od.unit_price
@@ -160,6 +188,26 @@ async function getMyOrders(params, user) {
   };
 }
 
+async function getMyOrdersSummary(user) {
+  const userId = authenticatedUser(user);
+  const result = await query(
+    `SELECT
+       COUNT(*)::int AS "totalOrders",
+       COUNT(*) FILTER (WHERE status = 'PENDING')::int AS "pendingOrders",
+       COUNT(*) FILTER (WHERE status IN ('CONFIRMED', 'COMPLETED'))::int AS "confirmedOrders",
+       COUNT(*) FILTER (WHERE status = 'CANCELLED')::int AS "cancelledOrders"
+     FROM orders
+     WHERE user_id = $1`,
+    [userId]
+  );
+  return result.rows[0] || {
+    totalOrders: 0,
+    pendingOrders: 0,
+    confirmedOrders: 0,
+    cancelledOrders: 0
+  };
+}
+
 async function verifyOrderIntegrity(id, user, req) {
   const userId = authenticatedUser(user);
   const orderId = parseInteger(id, 'Mã đơn hàng');
@@ -177,4 +225,234 @@ async function verifyOrderIntegrity(id, user, req) {
   return { orderId, valid };
 }
 
-module.exports = { createOrder, getMyOrders, verifyOrderIntegrity, OrderError };
+const VALID_ORDER_STATUSES = new Set(['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED']);
+
+function createHttpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+function parsePositiveInt(value, fieldLabel = 'ID') {
+  const num = Number(value);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw createHttpError(400, `${fieldLabel} phải là số nguyên dương hợp lệ`);
+  }
+  return num;
+}
+
+function mapOrderRow(row, items = []) {
+  const totalAmount = Number(row.total_amount);
+  const createdAtIso = row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at;
+
+  return {
+    orderId: row.order_id,
+    userId: row.user_id,
+    customerName: row.customer_name,
+    customerEmail: row.customer_email,
+    paymentMethod: row.payment_method,
+    totalAmount,
+    integrityHmac: row.integrity_hmac,
+    hmacValid: verifyOrderHmac({
+      orderId: row.order_id,
+      userId: row.user_id,
+      totalAmount,
+      createdAt: row.created_at,
+      integrityHmac: row.integrity_hmac
+    }),
+    status: row.status,
+    note: row.note || '',
+    createdAt: createdAtIso,
+    items
+  };
+}
+
+/**
+ * [Thành viên A] Danh sách toàn bộ hóa đơn cho Admin (phân trang, lọc status, kiểm chứng HMAC).
+ */
+async function listAllOrders({ page = 1, limit = 20, status = '' }) {
+  const parsedPage = Math.max(1, Number.parseInt(page, 10) || 1);
+  const rawLimit = Number.parseInt(limit, 10) || 20;
+  const clampedLimit = Math.min(100, Math.max(1, rawLimit));
+  const offset = (parsedPage - 1) * clampedLimit;
+
+  const cleanStatus = typeof status === 'string' ? status.trim().toUpperCase() : '';
+  if (cleanStatus && !VALID_ORDER_STATUSES.has(cleanStatus)) {
+    throw createHttpError(400, 'Trạng thái đơn hàng lọc không hợp lệ (PENDING/CONFIRMED/COMPLETED/CANCELLED)');
+  }
+
+  const params = [];
+  const whereClauses = [];
+  if (cleanStatus) {
+    params.push(cleanStatus);
+    whereClauses.push(`status = $${params.length}`);
+  }
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+  const countResult = await query(
+    `SELECT COUNT(*)::int AS total FROM orders ${whereSql}`,
+    params
+  );
+  const totalItems = countResult.rows[0]?.total || 0;
+  const totalPages = Math.max(1, Math.ceil(totalItems / clampedLimit));
+
+  const dataParams = [...params, clampedLimit, offset];
+  const ordersResult = await query(
+    `SELECT order_id, user_id, customer_name, customer_email, payment_method,
+            total_amount, integrity_hmac, status, note, created_at
+     FROM orders
+     ${whereSql}
+     ORDER BY created_at DESC, order_id DESC
+     LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+    dataParams
+  );
+
+  const orderIds = ordersResult.rows.map((r) => r.order_id);
+  const itemsByOrderId = new Map();
+
+  if (orderIds.length > 0) {
+    const detailsResult = await query(
+      `SELECT od.order_detail_id, od.order_id, od.product_id, od.quantity, od.unit_price,
+              p.product_name
+       FROM order_details od
+       LEFT JOIN products p ON p.product_id = od.product_id
+       WHERE od.order_id = ANY($1::int[])
+       ORDER BY od.order_detail_id ASC`,
+      [orderIds]
+    );
+
+    for (const d of detailsResult.rows) {
+      if (!itemsByOrderId.has(d.order_id)) {
+        itemsByOrderId.set(d.order_id, []);
+      }
+      itemsByOrderId.get(d.order_id).push({
+        orderDetailId: d.order_detail_id,
+        ProductID: d.product_id,
+        ProductName: d.product_name || null,
+        Quantity: Number(d.quantity),
+        UnitPrice: Number(d.unit_price)
+      });
+    }
+  }
+
+  const items = ordersResult.rows.map((row) =>
+    mapOrderRow(row, itemsByOrderId.get(row.order_id) || [])
+  );
+
+  return {
+    items,
+    pagination: {
+      page: parsedPage,
+      limit: clampedLimit,
+      totalItems,
+      totalPages
+    }
+  };
+}
+
+/**
+ * [Thành viên A] Admin duyệt / cập nhật trạng thái đơn hàng.
+ * Nếu chuyển sang CANCELLED từ trạng thái khác: hoàn tồn kho & giải phóng license_keys.
+ */
+async function updateOrderStatus({ orderId, status, user, req }) {
+  const parsedOrderId = parsePositiveInt(orderId, 'OrderID');
+  const nextStatus = typeof status === 'string' ? status.trim().toUpperCase() : '';
+
+  if (!VALID_ORDER_STATUSES.has(nextStatus)) {
+    throw createHttpError(
+      400,
+      'Trạng thái đơn hàng phải thuộc: PENDING, CONFIRMED, COMPLETED hoặc CANCELLED'
+    );
+  }
+
+  const { updatedOrder, previousStatus, restockedIds } = await withTransaction(async (client) => {
+    const existingResult = await client.query(
+      `SELECT order_id, user_id, customer_name, customer_email, payment_method,
+              total_amount, integrity_hmac, status, note, created_at
+       FROM orders
+       WHERE order_id = $1
+       FOR UPDATE`,
+      [parsedOrderId]
+    );
+
+    if (existingResult.rows.length === 0) {
+      throw createHttpError(404, `Không tìm thấy đơn hàng ID ${parsedOrderId}`);
+    }
+
+    const existing = existingResult.rows[0];
+    const transitions = { PENDING: ['CONFIRMED', 'CANCELLED'], CONFIRMED: ['COMPLETED'] };
+    if (!transitions[existing.status]?.includes(nextStatus)) {
+      throw createHttpError(409, 'Không thể chuyển trạng thái đơn hàng này.');
+    }
+    if (nextStatus !== 'CANCELLED' && !mapOrderRow(existing).hmacValid) {
+      throw createHttpError(409, 'Chữ ký hóa đơn không hợp lệ.');
+    }
+
+    const updateResult = await client.query(
+      `UPDATE orders
+       SET status = $1
+       WHERE order_id = $2
+       RETURNING order_id, user_id, customer_name, customer_email, payment_method,
+                 total_amount, integrity_hmac, status, note, created_at`,
+      [nextStatus, parsedOrderId]
+    );
+
+    const restockedIds = [];
+    if (nextStatus === 'CANCELLED') {
+      const detailsResult = await client.query(
+        `SELECT product_id, quantity
+         FROM order_details
+         WHERE order_id = $1`,
+        [parsedOrderId]
+      );
+
+      for (const detail of detailsResult.rows) {
+        restockedIds.push(detail.product_id);
+        await client.query(
+          `UPDATE products
+           SET quantity = quantity + $1
+           WHERE product_id = $2`,
+          [detail.quantity, detail.product_id]
+        );
+      }
+
+      await client.query(
+        `UPDATE license_keys
+         SET status = 'AVAILABLE',
+             order_id = NULL,
+             owner_user_id = NULL,
+             assigned_at = NULL
+         WHERE order_id = $1 AND status = 'ASSIGNED'`,
+        [parsedOrderId]
+      );
+    }
+
+    return {
+      updatedOrder: updateResult.rows[0],
+      restockedIds,
+      previousStatus: existing.status
+    };
+  });
+
+  if (restockedIds.length) void syncChangedProducts(restockedIds);
+  await writeAuditLog({
+    userId: user?.userId || null,
+    action: 'ORDER_STATUS_UPDATED',
+    resource: `order:${parsedOrderId}`,
+    req,
+    severity: 'INFO',
+    metadata: {
+      orderId: parsedOrderId,
+      previousStatus,
+      newStatus: nextStatus
+    }
+  });
+
+  return mapOrderRow(updatedOrder);
+}
+
+module.exports = {
+  createOrder, getMyOrders, getMyOrdersSummary, verifyOrderIntegrity, OrderError,
+  listAllOrders,
+  updateOrderStatus
+};

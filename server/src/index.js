@@ -14,6 +14,7 @@ const authRoutes = require('./modules/auth/auth.routes');
 const productRoutes = require('./modules/products/products.routes');
 const ocrRoutes = require('./modules/ocr/ocr.routes');
 const orderRoutes = require('./modules/orders/orders.routes');
+const ordersController = require('./modules/orders/orders.controller');
 const licenseRoutes = require('./modules/licenses/licenses.routes');
 const contactRoutes = require('./modules/contacts/contacts.routes');
 const searchRoutes = require('./modules/search/search.routes');
@@ -107,7 +108,8 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// 7. Mount đủ 9 module router nghiệp vụ (Skeleton trả về 501 TODO A/B)
+// 7. Mount đủ 9 module router nghiệp vụ (+ endpoint chuẩn /sepay/ipn cho SePay Payment Gateway)
+app.post('/sepay/ipn', apiLimiter, sanitizeInput, ordersController.handleSepayIpn);
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);
@@ -124,6 +126,19 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 if (require.main === module) {
+  if (!env.isProduction) {
+    const { reconcileInventory } = require('./modules/licenses/inventory');
+    reconcileInventory({ withAssets: true })
+      .then((res) => {
+        if (res.keysAddedTotal > 0 || res.assetsAttached > 0) {
+          console.log(`🔑 Đã đồng bộ kho license_keys (+${res.keysAddedTotal} key, +${res.assetsAttached} tệp ZIP mẫu)`);
+        }
+      })
+      .catch((err) => {
+        console.warn('[Inventory] Chưa thể tự đồng bộ kho license khi khởi động:', err.message);
+      });
+  }
+
   app.listen(env.port, () => {
     console.log(`🚀 SecuLicense Hub API đang chạy tại: http://localhost:${env.port}`);
     console.log(`📘 Swagger UI (Test API):            http://localhost:${env.port}/docs`);

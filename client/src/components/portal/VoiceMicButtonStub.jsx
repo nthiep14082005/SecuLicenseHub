@@ -1,37 +1,36 @@
-import React, { useState } from 'react';
-import { Mic, MicOff } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Mic, Square } from 'lucide-react';
 
-/**
- * [Thành viên B] Nút tìm kiếm bằng giọng nói sử dụng Web Speech API (lang = 'vi-VN').
- */
-export default function VoiceMicButtonStub({ onTranscript }) {
-  const [listening, setListening] = useState(false);
+export default function VoiceMicButton({ onTranscript }) {
+  const engine = useRef(null);
+  const [active, setActive] = useState(false);
+  const [notice, setNotice] = useState('');
+  useEffect(() => () => engine.current?.abort(), []);
 
-  const handleVoiceClick = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      window.alert('Trình duyệt hiện tại chưa hỗ trợ Web Speech API (hãy dùng Chrome/Edge).');
-      return;
+  function listen() {
+    if (active) return engine.current?.stop();
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) return setNotice('Trình duyệt chưa hỗ trợ tìm kiếm bằng giọng nói.');
+    setNotice('');
+    try {
+      const speech = new Recognition();
+      engine.current = speech;
+      speech.lang = 'vi-VN';
+      speech.onresult = e => onTranscript(e.results[0][0].transcript.trim());
+      speech.onerror = () => setNotice('Chưa nhận được giọng nói. Hãy kiểm tra quyền micro.');
+      speech.onend = () => setActive(false);
+      speech.start();
+      setActive(true);
+    } catch {
+      setNotice('Không thể mở micro.');
     }
-    // TODO [Thành viên B]: Hoàn thiện SpeechRecognition (lang = 'vi-VN') và gọi API /api/search
-    setListening((prev) => !prev);
-    if (!listening && onTranscript) {
-      onTranscript('jetbrains');
-    }
-  };
+  }
 
-  return (
-    <button
-      type="button"
-      onClick={handleVoiceClick}
-      title="Tìm kiếm bằng giọng nói (Web Speech API vi-VN)"
-      className={`p-2 rounded-lg border transition ${
-        listening
-          ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
-          : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white hover:border-sky-500'
-      }`}
-    >
-      {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+  return <div className="relative">
+    <button type="button" onClick={listen} aria-label={active ? 'Dừng nghe' : 'Tìm bằng giọng nói'}
+      className="rounded-lg bg-emerald-100 text-emerald-800 p-2">
+      {active ? <Square size={18} /> : <Mic size={18} />}
     </button>
-  );
+    {notice && <button className="absolute top-full right-0 p-3 text-sm bg-white shadow rounded-lg w-48" onClick={() => setNotice('')}>{notice} ×</button>}
+  </div>;
 }
